@@ -373,9 +373,9 @@ let acc = 0, frames = 0;
 let booted = false, dirty = true, shadowDirty = true;
 let queued = false;
 let viewMoving = false;
-let wasMoving = false;
 let shadowWait = false;
 let shadowTimer = 0;
+let rafId = 0;
 function markShadows() { shadowDirty = true; requestRender(); }
 function scheduleShadows() {
   shadowWait = true;
@@ -393,24 +393,31 @@ function enqueue() {
   queued = true;
   let ran = false;
   const fire = (t) => {
-    if (ran) return;
+    if (ran || fireId !== rafId) return;
     ran = true;
+    rafId = 0;
     loop(t || performance.now());
   };
-  requestAnimationFrame(fire);
+  const fireId = requestAnimationFrame(fire);
+  rafId = fireId;
 }
 function requestRender() {
   dirty = true;
   enqueue();
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
-  queued = false;
+  if (document.hidden) {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    queued = false;
+    return;
+  }
   requestRender();
 });
 const trafficOn = () => !!(traffic && !SHOT && params.get('traffic') !== '0');
 const FRAME_MS = 1000 / 30;
 let lastDraw = 0;
+let trafficDt = 0;
 function stats() {
   const info = renderer.info;
   window.__stats = { tris: info.render.triangles, calls: info.render.calls, fps: 1000 / Math.max(1, acc), dpr, tier: Q };
@@ -441,14 +448,19 @@ function loop(now) {
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
   if (realApi) realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit });
-  if (shadowWait && wasMoving && !viewMoving) scheduleShadows();
-  wasMoving = viewMoving;
+  if (shadowWait && viewMoving) {
+    if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }
+  } else if (shadowWait && !viewMoving && !shadowTimer) {
+    shadowTimer = setTimeout(flushShadows, 250);
+  }
   const cars = trafficOn();
-  if (cars) traffic.update(dt);
+  if (cars) trafficDt += dt; else trafficDt = 0;
   const live = moving || ctrl || cars || orbit || dirty || gesturing;
   if (M && live) { M.water.normalMap.offset.x += dt * 0.01; M.water.normalMap.offset.y += dt * 0.006; }
+  const sinceDraw = (now || performance.now()) - lastDraw;
   const steadyTraffic = cars && !moving && !ctrl && !orbit && !gesturing && !dirty;
-  if (!document.hidden && live && !(steadyTraffic && now - lastDraw < FRAME_MS)) {
+  if (!document.hidden && live && !(steadyTraffic && sinceDraw < FRAME_MS - 4)) {
+    if (cars) { traffic.update(trafficDt); trafficDt = 0; }
     if (shadowDirty) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
     renderer.info.reset();
     renderer.info.autoReset = false;
