@@ -345,16 +345,22 @@ $('#btn-labels').onclick = () => setLabels(!labelsOn);
 $('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); requestRender(); };
 
 let gesturing = false;
+let lastMoveAt = 0;
 if (!SHOT) {
   controls.addEventListener('start', () => {
     gesturing = true;
+    lastMoveAt = performance.now();
     requestRender();
   });
   controls.addEventListener('end', () => {
     gesturing = false;
+    lastMoveAt = performance.now();
     requestRender();
   });
-  controls.addEventListener('change', () => requestRender());
+  controls.addEventListener('change', () => {
+    lastMoveAt = performance.now();
+    requestRender();
+  });
 }
 
 window.addEventListener('resize', () => {
@@ -384,7 +390,12 @@ function scheduleShadows() {
 }
 function flushShadows() {
   shadowTimer = 0;
-  if (!shadowWait || viewMoving) return;
+  if (!shadowWait) return;
+  const sinceMove = performance.now() - lastMoveAt;
+  if (sinceMove < 400) {
+    shadowTimer = setTimeout(flushShadows, 400 - sinceMove);
+    return;
+  }
   shadowWait = false;
   markShadows();
 }
@@ -447,6 +458,7 @@ function loop(now) {
   }
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
+  if (viewMoving) lastMoveAt = performance.now();
   if (realApi) realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit });
   if (shadowWait && viewMoving) {
     if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }
