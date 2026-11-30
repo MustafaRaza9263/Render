@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as T from './textures.js';
+import { assetUrl } from './net.js';
 
 export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
 
@@ -189,9 +190,9 @@ export function createMaterials(maxAniso = 8) {
 }
 
 /** CC0 plaster (Poly Haven clay_plaster). The GLBs have no UVs, so maps are sampled in world space. */
-export function loadPlasterMaps(base = import.meta.env.BASE_URL) {
+export function loadPlasterMaps() {
   const loader = new THREE.TextureLoader();
-  const load = (file) => new Promise((res, rej) => loader.load(base + 'textures/' + file, res, undefined, rej));
+  const load = (file) => new Promise((res, rej) => loader.load(assetUrl('textures/' + file), res, undefined, rej));
   return Promise.all([load('plaster_nor.webp'), load('plaster_rough.webp')]).then(([nor, rough]) => {
     for (const t of [nor, rough]) {
       t.wrapS = t.wrapT = THREE.RepeatWrapping;

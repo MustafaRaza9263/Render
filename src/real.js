@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { fastConnection, fetchArrayBuffer } from './net.js';
 
 // Exterior shells exported from the architect model, already baked into the
 // web/site frame (metres, Y-up). See public/models/seven/manifest.json.
@@ -32,7 +33,10 @@ const LOD_Y = 64;
 // lod1. Rear (~160–250 m), street and courtyard stay on lod0. site_far
 // replaces the compound once the camera leaves the neighbourhood.
 const LOD1_DISTANCE = 270;
+// Start the lod0 download before the swap so the high detail is ready on arrival.
+const LOD0_FETCH = 350;
 const FAR_DISTANCE = 2400;
+const CLOSE_VIEWS = new Set(['rear', 'street', 'courtyard', 'bridge']);
 
 const NO_CAST = new Set(['glass', 'balcony_glass_rail', 'water_pool', 'planter_green', 'solar']);
 
@@ -65,25 +69,30 @@ function dress(root, lib) {
 }
 
 /**
- * Load the real exterior. Resolves `firstPaint` once the far shell is in the
- * scene (so the frame is not blocked on lod0) and `complete` once every tower
- * has lod0 attached. `update(camera)` swaps in site_far at long range.
- * Vegetation proxies shipped inside the GLBs are kept; vegetation_instances.json
- * is the raw list for a later, custom tree pass and is not instanced here
- * (doing both would draw the greenery twice).
+ * Load the real exterior. `firstPaint` resolves once site_far, lod1 towers,
+ * podium and bridges are in the scene — never waits on lod0. `complete`
+ * resolves once lod0 required by the URL view is attached (immediately for
+ * distant views). `noteView` / `update` fetch a tower's lod0 when a close
+ * view is chosen or the camera comes within LOD0_FETCH metres. lod1 stays
+ * visible until that mesh is attached.
  */
-export function loadRealCompound(scene, M, { onProgress = () => {} } = {}) {
+export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {} } = {}) {
   const lib = M.real;
   const api = {
     towers: REAL_TOWERS,
     footprint: REAL_FOOTPRINT,
     center: COMPOUND_CENTER,
     update() {},
+    noteView() {},
+    arm() {},
     firstPaint: null,
     complete: null,
   };
   let resolveFirst = () => {};
-  api.firstPaint = new Promise((r) => { resolveFirst = r; });
+  let rejectFirst = () => {};
+  api.firstPaint = new Promise((resolve, reject) => { resolveFirst = resolve; rejectFirst = reject; });
+  let resolveComplete = () => {};
+  api.complete = new Promise((resolve) => { resolveComplete = resolve; });
 
   const root = new THREE.Group();
   root.name = 'RealCompound';
@@ -92,51 +101,133 @@ export function loadRealCompound(scene, M, { onProgress = () => {} } = {}) {
   let detail = null;
   let farRoot = null;
   const lods = {};
+  const lod0Jobs = new Map();
+  let armed = false;
+  let lastCamera = null;
+  let gltfLoader = null;
+  let shellPromise = null;
 
-  api.update = (camera) => {
-    if (!detail || !farRoot) return;
-    const far = camera.position.distanceTo(COMPOUND_CENTER) > FAR_DISTANCE;
-    detail.visible = !far;
-    farRoot.visible = far;
+  const towerById = Object.fromEntries(REAL_TOWERS.map((t) => [t.id, t]));
+
+  function refreshLod(camera) {
+    if (!camera) return;
+    for (const lod of Object.values(lods)) {
+      if (lod.levels.length < 2) continue;
+      const before = lod.getCurrentLevel();
+      lod.update(camera);
+      if (lod.getCurrentLevel() !== before) onShadow();
+    }
+  }
+
+  function attachLod0(id, near) {
+    const t = towerById[id];
+    const lod = lods[id];
+    if (!t || !lod) return;
+    if ([...lod.children].some((c) => c.name === `${id}_lod0`)) return;
+    near.position.set(-t.x, -LOD_Y, -t.z);
+    near.name = `${id}_lod0`;
+    lod.autoUpdate = false;
+    lod.addLevel(near, 0);
+    if (lastCamera) refreshLod(lastCamera);
+    else near.visible = false;
+    onShadow();
+  }
+
+  function ensureLod0(ids, priority = 2) {
+    const pending = [];
+    for (const id of ids) {
+      if (!towerById[id]) continue;
+      if (!lod0Jobs.has(id)) {
+        lod0Jobs.set(id, (async () => {
+          const buf = await fetchArrayBuffer(`models/seven/towers/${id}_lod0.glb`, { priority });
+          await shellPromise;
+          const gltf = await new Promise((resolve, reject) => {
+            gltfLoader.parse(buf, `${BASE}towers/`, resolve, reject);
+          });
+          const near = gltf.scene;
+          dress(near, lib);
+          attachLod0(id, near);
+          await nextFrame();
+        })().catch((err) => {
+          console.warn('lod0', id, err);
+          lod0Jobs.delete(id);
+        }));
+      }
+      pending.push(lod0Jobs.get(id));
+    }
+    return Promise.all(pending);
+  }
+
+  api.noteView = (name) => {
+    if (CLOSE_VIEWS.has(name)) ensureLod0(REAL_TOWERS.map((t) => t.id), 2);
   };
 
-  api.complete = (async () => {
+  api.update = (camera) => {
+    lastCamera = camera;
+    if (detail && farRoot) {
+      const far = camera.position.distanceTo(COMPOUND_CENTER) > FAR_DISTANCE;
+      if (detail.visible === far || farRoot.visible !== far) {
+        detail.visible = !far;
+        farRoot.visible = far;
+        onShadow();
+      }
+    }
+    refreshLod(camera);
+    if (!armed || !detail) return;
+    const want = [];
+    for (const t of REAL_TOWERS) {
+      const dx = camera.position.x - t.x;
+      const dy = camera.position.y - LOD_Y;
+      const dz = camera.position.z - t.z;
+      if (dx * dx + dy * dy + dz * dz < LOD0_FETCH * LOD0_FETCH) want.push(t.id);
+    }
+    if (want.length) ensureLod0(want, 2);
+  };
+
+  api.arm = () => {
+    armed = true;
+    if (lastCamera) api.update(lastCamera);
+    if (!fastConnection()) return;
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
+    idle(() => {
+      const rest = REAL_TOWERS.map((t) => t.id).filter((id) => !lod0Jobs.has(id));
+      if (rest.length) ensureLod0(rest, 3);
+    });
+  };
+
+  shellPromise = (async () => {
     if (!MeshoptDecoder.supported) throw new Error('Meshopt decoder is not supported in this browser');
     await MeshoptDecoder.ready;
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
+    gltfLoader = loader;
+    const parse = (buffer, path) => new Promise((resolve, reject) => loader.parse(buffer, path, resolve, reject));
 
-    const parse = (buffer, path) => new Promise((resolve, reject) => {
-      loader.parse(buffer, path, resolve, reject);
-    });
-    const fetchBuf = async (rel) => {
-      const res = await fetch(BASE + rel);
-      if (!res.ok) throw new Error(`Failed to fetch ${rel} (${res.status})`);
-      return res.arrayBuffer();
-    };
+    onProgress(0.08, 'Loading the site');
+    const farBufP = fetchArrayBuffer('models/seven/site_far.glb', { priority: 0 });
+    const midRels = ['podium.glb', 'bridges.glb', ...REAL_TOWERS.map((t) => `towers/${t.id}_lod1.glb`)];
+    const midBuf = {};
+    const midP = Promise.all(midRels.map(async (rel) => {
+      midBuf[rel] = await fetchArrayBuffer(`models/seven/${rel}`, { priority: 1 });
+    }));
 
-    const rels = [
-      'site_far.glb', 'podium.glb', 'bridges.glb',
-      ...REAL_TOWERS.flatMap((t) => [`towers/${t.id}_lod0.glb`, `towers/${t.id}_lod1.glb`]),
-    ];
-    const pending = Object.fromEntries(rels.map((rel) => [rel, fetchBuf(rel)]));
-
-    onProgress(0.08, 'Loading far shell');
-    const farGltf = await parse(await pending['site_far.glb'], BASE);
+    const farGltf = await parse(await farBufP, BASE);
     dress(farGltf.scene, lib);
     farGltf.scene.name = 'site_far';
     farRoot = farGltf.scene;
     root.add(farRoot);
-    onProgress(0.2, 'Far shell ready');
-    resolveFirst();
-    // Let the caller paint the shell before the heavy parses stall the frame.
+    onProgress(0.22, 'Far shell ready');
     await nextFrame();
-    await nextFrame();
+    await midP;
 
-    onProgress(0.35, 'Loading podium, bridges and mid towers');
-    const midRels = ['podium.glb', 'bridges.glb', ...REAL_TOWERS.map((t) => `towers/${t.id}_lod1.glb`)];
+    onProgress(0.4, 'Loading podium, bridges and towers');
     const mid = {};
-    await Promise.all(midRels.map(async (rel) => { mid[rel] = await parse(await pending[rel], BASE + rel.replace(/[^/]+$/, '')); }));
+    for (let i = 0; i < midRels.length; i++) {
+      const rel = midRels[i];
+      mid[rel] = await parse(midBuf[rel], BASE + rel.replace(/[^/]+$/, ''));
+      onProgress(0.4 + ((i + 1) / midRels.length) * 0.5, 'Loading podium, bridges and towers');
+      await nextFrame();
+    }
 
     detail = new THREE.Group();
     detail.name = 'RealDetail';
@@ -151,6 +242,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {} } = {}) {
     for (const t of REAL_TOWERS) {
       const lod = new THREE.LOD();
       lod.name = t.id;
+      lod.autoUpdate = false;
       lod.position.set(t.x, LOD_Y, t.z);
       const midScene = mid[`towers/${t.id}_lod1.glb`].scene;
       dress(midScene, lib);
@@ -161,26 +253,22 @@ export function loadRealCompound(scene, M, { onProgress = () => {} } = {}) {
       lods[t.id] = lod;
     }
     root.add(detail);
-    // Mid quality replaces the far shell up close. site_far stays for the long shot.
     detail.visible = true;
     farRoot.visible = false;
-    onProgress(0.62, 'Near tower detail');
-    await nextFrame();
-
-    for (let i = 0; i < REAL_TOWERS.length; i++) {
-      const t = REAL_TOWERS[i];
-      const gltf = await parse(await pending[`towers/${t.id}_lod0.glb`], `${BASE}towers/`);
-      const near = gltf.scene;
-      dress(near, lib);
-      near.position.set(-t.x, -LOD_Y, -t.z);
-      near.name = `${t.id}_lod0`;
-      // Distance 0 keeps lod0 in front of lod1. Authored normals are left as-is.
-      lods[t.id].addLevel(near, 0);
-      onProgress(0.62 + ((i + 1) / REAL_TOWERS.length) * 0.38, `Tower ${t.id}`);
-      await nextFrame();
+    onProgress(1, 'Scene ready');
+    onShadow();
+  })().then(() => {
+    resolveFirst();
+    const initial = new URLSearchParams(location.search).get('view') || 'aerial';
+    if (CLOSE_VIEWS.has(initial)) {
+      ensureLod0(REAL_TOWERS.map((t) => t.id), 2).then(() => resolveComplete());
+    } else {
+      resolveComplete();
     }
-    api.loaded = true;
-  })();
+  }).catch((err) => {
+    rejectFirst(err);
+    resolveComplete();
+  });
 
   return api;
 }

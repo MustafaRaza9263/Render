@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createSky, applySky, SKY_PRESETS } from './sky.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
+import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { createMaterials, createRealMaterials, loadPlasterMaps, U } from './materials.js';
+import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { TOWERS, Y_TOP, Y_POD } from './layout.js';
 import { buildTower } from './tower.js';
 import { buildBridges, buildPeople } from './bridges.js';
@@ -18,18 +19,35 @@ import './sheet.js';
 const params = new URLSearchParams(location.search);
 const SHOT = params.has('shot');
 const PROCEDURAL = params.get('procedural') === '1';
-const Q = params.get('q') === 'low' ? 'low' : (params.get('q') === 'high' || SHOT) ? 'high' : 'med';
+function detectQuality() {
+  const q = params.get('q');
+  if (q === 'low') return 'low';
+  if (q === 'high' || SHOT) return 'high';
+  const ua = navigator.userAgent || '';
+  const phone = /Android|iPhone|iPod|iPad|Mobile/i.test(ua);
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const mem = navigator.deviceMemory || 8;
+  const cores = navigator.hardwareConcurrency || 8;
+  if (phone || coarse || mem <= 4 || cores <= 4) return 'low';
+  return 'med';
+}
+const Q = detectQuality();
+document.body.dataset.tier = Q;
 const $ = (s) => document.querySelector(s);
 const setLoad = (p, msg) => { $('#bar-fill').style.width = (p * 100) + '%'; $('#load-msg').textContent = msg; };
 const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+const vegPromise = PROCEDURAL ? null : preloadVegetation();
 
 // ---------------- renderer ----------------
 const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: SHOT });
 const W = () => window.innerWidth, H = () => window.innerHeight;
-let dpr = SHOT ? 1 : Math.min(window.devicePixelRatio, 1.5);
+const DPR_CAP = SHOT ? 1 : (Q === 'low' ? 1.25 : 1.5);
+const targetDpr = () => Math.min(window.devicePixelRatio || 1, DPR_CAP);
+let dpr = targetDpr();
 renderer.setPixelRatio(dpr);
 renderer.setSize(W(), H());
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.type = ({ basic: THREE.BasicShadowMap, vsm: THREE.VSMShadowMap })[params.get('st')] ?? THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -132,16 +150,18 @@ function alignHdri(tex) {
 // ---------------- post ----------------
 const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
 composer.addPass(new RenderPass(scene, camera));
-const n8 = new N8AOPostPass(scene, camera, W(), H());
-Object.assign(n8.configuration, { aoRadius: 4.0, distanceFalloff: 1.2, intensity: Q === 'high' ? 1.6 : 1.25, gammaCorrection: false, halfRes: Q !== 'high', aoSamples: Q === 'high' ? 16 : 8, denoiseSamples: Q === 'high' ? 8 : 4, color: new THREE.Color('#000000') });
-if (params.get('ao') !== '0' && Q !== 'low') composer.addPass(n8);
-const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.0, luminanceSmoothing: 0.2, intensity: 0.5, radius: 0.72 });
+let n8 = null;
+if (params.get('ao') !== '0' && Q !== 'low') {
+  n8 = new N8AOPostPass(scene, camera, W(), H());
+  Object.assign(n8.configuration, { aoRadius: 4.0, distanceFalloff: 1.2, intensity: Q === 'high' ? 1.6 : 1.25, gammaCorrection: false, halfRes: Q !== 'high', aoSamples: Q === 'high' ? 16 : 8, denoiseSamples: Q === 'high' ? 8 : 4, color: new THREE.Color('#000000') });
+  composer.addPass(n8);
+}
+const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.0, luminanceSmoothing: 0.2, intensity: Q === 'low' ? 0.2 : 0.5, radius: Q === 'low' ? 0.45 : 0.72 });
 const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX, whitePoint: 4.2 });
 const vignette = new VignetteEffect({ darkness: 0.35, offset: 0.3 });
 class ClampEffect extends Effect {
   constructor() { super('Clamp', `void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor){ vec3 c = inputColor.rgb; if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0); outputColor = vec4(min(c, vec3(64.0)), inputColor.a); }`); }
 }
-composer.addPass(new EffectPass(camera, new ClampEffect()));
 // photographic grade: warm gain, gentle contrast around mid-grey, slight desaturation (ref renders)
 class GradeEffect extends Effect {
   constructor() {
@@ -156,16 +176,20 @@ class GradeEffect extends Effect {
   }
 }
 const grade = new GradeEffect();
-const FX = params.get('fx') || (Q === 'low' ? 'vig' : 'bloom,vig,smaa');
-const fxList = [];
+const FX = params.get('fx') || (Q === 'low' ? 'vig,fxaa' : 'bloom,vig,smaa');
+const fxList = [new ClampEffect()];
 if (FX.includes('bloom')) fxList.push(bloom);
 fxList.push(tone, grade);
 if (FX.includes('vig')) fxList.push(vignette);
 composer.addPass(new EffectPass(camera, ...fxList));
+if (FX.includes('fxaa')) composer.addPass(new EffectPass(camera, new FXAAEffect()));
 if (FX.includes('smaa')) composer.addPass(new EffectPass(camera, new SMAAEffect()));
 
 // ---------------- build scene ----------------
-let M, traffic, labels = [], realApi = null;
+let M = null;
+let traffic = null;
+let labels = [];
+let realApi = null;
 function addLabel(name, x, y, z, side) {
   const el = document.createElement('div');
   el.className = 'tlabel ' + side;
@@ -212,11 +236,14 @@ async function build() {
     const plaster = await loadPlasterMaps().catch((err) => { console.warn('plaster maps', err); return null; });
     createRealMaterials(M, plaster);
     const { loadRealCompound } = await import('./real.js');
-    realApi = loadRealCompound(scene, M, { onProgress: (t, msg) => setLoad(0.1 + t * 0.62, msg) });
+    realApi = loadRealCompound(scene, M, {
+      onProgress: (t, msg) => setLoad(0.12 + t * 0.7, msg),
+      onShadow: () => markShadows(),
+    });
+    const contextP = buildContext(scene, M, foliage, { site: true, veg: vegPromise });
     await realApi.firstPaint;
-    setLoad(0.74, 'Roads, flyover, canal & neighbourhood');
-    await frame();
-    await buildContext(scene, M, foliage, { site: true });
+    setLoad(0.86, 'Roads, flyover, canal & neighbourhood');
+    await contextP;
     traffic = new Traffic(scene, M);
     setLoad(0.86, 'Landscaping');
     await frame();
@@ -283,6 +310,7 @@ function applyMode(name) {
   }
   M.carLights.color.setScalar(0.6 + n * 6);
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === name));
+  markShadows();
 }
 
 // Framed on the real compound (bbox centre near x 20, z -7). The same presets
@@ -304,7 +332,9 @@ function goView(name, instant = false) {
   const to = { pos: new THREE.Vector3(...v.pos), tgt: new THREE.Vector3(...v.tgt), fov: v.fov };
   if (instant) { camera.position.copy(to.pos); controls.target.copy(to.tgt); camera.fov = to.fov; camera.updateProjectionMatrix(); controls.update(); }
   else tween = { t: 0, from: { pos: camera.position.clone(), tgt: controls.target.clone(), fov: camera.fov }, to };
+  if (realApi) realApi.noteView(name);
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+  requestRender();
 }
 
 // ---------------- UI ----------------
@@ -313,25 +343,84 @@ document.querySelectorAll('#modes button').forEach(b => b.onclick = () => applyM
 let labelsOn = params.get('labels') === '1';
 const setLabels = (on) => { labelsOn = on; document.body.classList.toggle('labels-off', !on); $('#btn-labels').classList.toggle('on', on); };
 $('#btn-labels').onclick = () => setLabels(!labelsOn);
-$('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); };
+$('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); requestRender(); };
+
+let gesturing = false;
+let restoreTimer = 0;
+function applyDpr(next) {
+  const rounded = Math.round(next * 100) / 100;
+  if (Math.abs(rounded - dpr) < 0.02) return;
+  dpr = rounded;
+  renderer.setPixelRatio(dpr);
+  composer.setSize(W(), H());
+  requestRender();
+}
+if (!SHOT) {
+  controls.addEventListener('start', () => {
+    gesturing = true;
+    clearTimeout(restoreTimer);
+    applyDpr(Math.max(0.65, targetDpr() * 0.62));
+    requestRender();
+  });
+  controls.addEventListener('end', () => {
+    gesturing = false;
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(() => { if (!gesturing) applyDpr(targetDpr()); }, 200);
+    requestRender();
+  });
+  controls.addEventListener('change', () => requestRender());
+}
 
 window.addEventListener('resize', () => {
   camera.aspect = W() / H(); camera.updateProjectionMatrix();
-  renderer.setSize(W(), H()); composer.setSize(W(), H()); labelRenderer.setSize(W(), H());
+  if (!gesturing) dpr = targetDpr();
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(W(), H());
+  composer.setSize(W(), H());
+  labelRenderer.setSize(W(), H());
+  requestRender();
 });
 
 // ---------------- loop ----------------
 const clock = new THREE.Timer();
-let acc = 0, frames = 0, fpsT = 0, slowFrames = 0;
+let acc = 0, frames = 0;
+let booted = false, dirty = true, shadowDirty = true;
+let queued = false;
+function markShadows() { shadowDirty = true; requestRender(); }
+function enqueue() {
+  if (!booted || document.hidden || queued) return;
+  queued = true;
+  let ran = false;
+  const fire = (t) => {
+    if (ran) return;
+    ran = true;
+    loop(t || performance.now());
+  };
+  // rAF is the clock when the browser delivers frames. The timeout covers
+  // headless and backgrounded windows where rAF is dropped mid-chain.
+  requestAnimationFrame(fire);
+  setTimeout(() => fire(performance.now()), 32);
+}
+function requestRender() {
+  dirty = true;
+  enqueue();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRender(); });
+const trafficOn = () => !!(traffic && !SHOT && params.get('traffic') !== '0');
+const FRAME_MS = 1000 / 30;
+let lastDraw = 0;
 function stats() {
   const info = renderer.info;
-  window.__stats = { tris: info.render.triangles, calls: info.render.calls, fps: 1000 / Math.max(1, acc) };
-  $('#stats').textContent = `${window.__stats.fps.toFixed(0)} fps · ${(info.render.triangles / 1e6).toFixed(2)}M tris · ${info.render.calls} calls · dpr ${dpr.toFixed(2)}`;
+  window.__stats = { tris: info.render.triangles, calls: info.render.calls, fps: 1000 / Math.max(1, acc), dpr, tier: Q };
+  const el = $('#stats');
+  if (el) el.textContent = `${window.__stats.fps.toFixed(0)} fps · ${(info.render.triangles / 1e6).toFixed(2)}M tris · ${info.render.calls} calls · dpr ${dpr.toFixed(2)}`;
 }
-function loop() {
+function loop(now) {
+  queued = false;
+  if (document.hidden) return;
   clock.update(); const dt = Math.min(clock.getDelta(), 0.1);
   U.uTime.value += dt;
-  if (M) { M.water.normalMap.offset.x += dt * 0.01; M.water.normalMap.offset.y += dt * 0.006; }
+  let moving = false;
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 1.6);
     const e = tween.t < 0.5 ? 4 * tween.t ** 3 : 1 - (-2 * tween.t + 2) ** 3 / 2;
@@ -339,61 +428,109 @@ function loop() {
     controls.target.lerpVectors(tween.from.tgt, tween.to.tgt, e);
     camera.fov = THREE.MathUtils.lerp(tween.from.fov, tween.to.fov, e); camera.updateProjectionMatrix();
     if (tween.t >= 1) tween = null;
+    moving = true;
   }
-  controls.update(dt);
-  if (camera.position.y < 1.2) camera.position.y = 1.2;
+  const ctrl = controls.update(dt);
+  if (camera.position.y < 1.2) { camera.position.y = 1.2; moving = true; }
   if (scene.fog && scene.fog.isFogExp2) {
     const far = camera.position.distanceTo(focus);
     scene.fog.density = MODES[mode].fogD * (far > 900 ? 0.22 : 1);
   }
   if (realApi) realApi.update(camera);
-  if (traffic && !SHOT && params.get('traffic') !== '0') traffic.update(dt);
-  renderer.info.reset();
-  renderer.info.autoReset = false;
-  if (params.get('post') === '0') { renderer.toneMapping = THREE.AgXToneMapping; renderer.render(scene, camera); } else composer.render(dt);
-  labelRenderer.render(scene, camera);
-  // adaptive pixel ratio
-  if (!SHOT) {
-    acc = acc * 0.9 + dt * 1000 * 0.1; frames++;
-      if (frames % 30 === 0) {
-      stats();
-      if (acc > 45 && dpr > 0.6) { dpr = Math.max(0.6, dpr - 0.15); renderer.setPixelRatio(dpr); composer.setSize(W(), H()); }
-      else if (acc < 22 && dpr < Math.min(window.devicePixelRatio, 1.75)) { dpr = Math.min(Math.min(window.devicePixelRatio, 1.75), dpr + 0.1); renderer.setPixelRatio(dpr); composer.setSize(W(), H()); }
-    }
+  const cars = trafficOn();
+  if (cars) traffic.update(dt);
+  const orbit = !!controls.autoRotate;
+  const live = moving || ctrl || cars || orbit || dirty || gesturing;
+  if (M && live) { M.water.normalMap.offset.x += dt * 0.01; M.water.normalMap.offset.y += dt * 0.006; }
+  const steadyTraffic = Q === 'low' && cars && !moving && !ctrl && !orbit && !gesturing && !dirty;
+  if (live && !(steadyTraffic && now - lastDraw < FRAME_MS)) {
+    if (shadowDirty) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
+    renderer.info.reset();
+    renderer.info.autoReset = false;
+    if (params.get('post') === '0') { renderer.toneMapping = THREE.AgXToneMapping; renderer.render(scene, camera); } else composer.render(dt);
+    labelRenderer.render(scene, camera);
+    lastDraw = now || performance.now();
+    acc = acc * 0.9 + dt * 1000 * 0.1;
+    dirty = false;
+    window.__frames = ++frames;
+    if (frames % 30 === 0) stats();
   }
-  requestAnimationFrame(loop);
+  const keep = moving || ctrl || cars || orbit || dirty || gesturing || tween;
+  if (keep) enqueue();
+}
+
+function hdrTexture(buffer) {
+  const texData = new HDRLoader().setDataType(THREE.FloatType).parse(buffer);
+  const tex = new THREE.DataTexture(texData.data, texData.width, texData.height, THREE.RGBAFormat, texData.type);
+  tex.colorSpace = texData.colorSpace;
+  tex.minFilter = texData.minFilter;
+  tex.magFilter = texData.magFilter;
+  tex.generateMipmaps = false;
+  tex.flipY = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+const hdrPromise = (async () => {
+  try {
+    const buf = await fetchArrayBuffer('textures/kloofendal_43d_clear_puresky_1k.hdr', { priority: 0 });
+    const tex = hdrTexture(buf);
+    scene.environmentRotation.y = alignHdri(tex);
+    const rt = pmrem.fromEquirectangular(tex);
+    tex.dispose();
+    hdriEnv = rt.texture;
+    if (mode === 'day') { scene.environment = hdriEnv; scene.background = null; }
+    requestRender();
+    return hdriEnv;
+  } catch (err) { console.warn('hdri', err); return null; }
+})();
+
+if (!PROCEDURAL) {
+  fetchArrayBuffer('models/seven/site_far.glb', { priority: 0 });
+  for (const id of ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']) {
+    fetchArrayBuffer(`models/seven/towers/${id}_lod1.glb`, { priority: 1 });
+  }
+  fetchArrayBuffer('models/seven/podium.glb', { priority: 1 });
+  fetchArrayBuffer('models/seven/bridges.glb', { priority: 1 });
 }
 
 (async () => {
-  await build();
-  if (Q !== 'low') {
-    try {
-      const tex = await new HDRLoader().setDataType(THREE.FloatType).loadAsync(`${import.meta.env.BASE_URL}textures/kloofendal_43d_clear_puresky_1k.hdr`);
-      scene.environmentRotation.y = alignHdri(tex);
-      const rt = pmrem.fromEquirectangular(tex);
-      tex.dispose();
-      hdriEnv = rt.texture;
-    } catch (err) { console.warn('hdri', err); }
+  try { await build(); }
+  catch (err) {
+    console.error(err);
+    setLoad(1, 'Model failed to load');
+    return;
   }
   applyMode(params.get('mode') || 'day');
   goView(params.get('view') || 'aerial', true);
   setLabels(labelsOn);
   if (params.get('orbit') === '1') { controls.autoRotate = true; $('#btn-orbit').classList.add('on'); }
-  setLoad(1, PROCEDURAL ? 'Ready' : 'Refining detail');
+  // Loader tracks asset readiness. Shader warmup runs while it fades out.
+  setLoad(1, 'Ready');
   $('#loader').classList.add('done');
   if (!SHOT || params.get('ui') === '1') $('#ui').classList.remove('hidden');
-  requestAnimationFrame(loop);
+  try {
+    await Promise.race([
+      renderer.compileAsync(scene, camera),
+      new Promise((r) => setTimeout(r, 8000)),
+    ]);
+  } catch (err) { console.warn('compile', err); }
+  markShadows();
+  booted = true;
+  requestRender();
+  if (realApi) realApi.arm();
+  window.__app = { scene, camera, controls, renderer, goView, applyMode, VIEWS, procedural: PROCEDURAL, quality: Q };
+  try { await hdrPromise; } catch { /* procedural sky remains until the HDRI arrives */ }
   if (realApi) {
     try { await realApi.complete; }
-    catch (err) {
-      console.error(err);
-      setLoad(1, 'Model failed to load');
-      $('#loader').classList.remove('done');
-      return;
-    }
+    catch (err) { console.error(err); }
   }
-  // signal readiness after a few frames (for automated screenshots)
-  let n = 0; const chk = () => { if (++n > 3) { document.body.dataset.ready = '1'; window.__stats = { tris: renderer.info.render.triangles, calls: renderer.info.render.calls }; } else requestAnimationFrame(chk); };
+  let n = 0;
+  const chk = () => {
+    requestRender();
+    if (++n > 3) {
+      document.body.dataset.ready = '1';
+      stats();
+    } else requestAnimationFrame(chk);
+  };
   requestAnimationFrame(chk);
-  window.__app = { scene, camera, controls, renderer, goView, applyMode, VIEWS, procedural: PROCEDURAL };
 })();

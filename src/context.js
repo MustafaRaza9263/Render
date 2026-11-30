@@ -70,7 +70,7 @@ function distToPolyline(x, z, pts) {
 
 export async function buildContext(scene, M, foliage, opts = {}) {
   if (opts.site) {
-    const roads = await buildRealContext(scene, M, foliage);
+    const roads = await buildRealContext(scene, M, foliage, opts);
     for (const k of Object.keys(ROADS)) delete ROADS[k];
     Object.assign(ROADS, roads);
     return { lamps: [] };
@@ -318,7 +318,7 @@ export class Traffic {
     }
     this.body = new THREE.InstancedMesh(geo, M.carBody, this.cars.length);
     this.lights = new THREE.InstancedMesh(lg, M.carLights, this.cars.length);
-    this.body.castShadow = true;
+    this.body.castShadow = false;
     const c = new THREE.Color();
     this.cars.forEach((car, i) => this.body.setColorAt(i, c.set(car.color)));
     this.body.frustumCulled = false; this.lights.frustumCulled = false;
