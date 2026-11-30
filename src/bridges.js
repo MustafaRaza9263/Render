@@ -129,7 +129,7 @@ export function buildPeople(scene, M, list) {
     im.setMatrixAt(i, m);
     im.setColorAt(i, c.set(cols[(v * cols.length) | 0]));
   });
-  im.castShadow = true; im.name = 'people';
+  im.castShadow = false; im.name = 'people';
   scene.add(im);
 }
 import * as THREE_BGU from 'three/examples/jsm/utils/BufferGeometryUtils.js';

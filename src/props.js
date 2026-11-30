@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fetchJson } from './net.js';
 
 // Low-poly stand-ins for the V-Ray proxies. Photogrammetry CC0 trees are too
 // heavy to instance thousands of times, so these meshes are original and
 // released CC0 (see CREDITS.md). Positions come from vegetation_instances.json,
 // which already sits in the web frame (every point falls inside its tower).
-
-const BASE = import.meta.env.BASE_URL;
 
 function palmGeo() {
   const g = new THREE.CylinderGeometry(0.08, 0.14, 1, 6);
@@ -73,10 +72,8 @@ function instanced(geo, mat, items, colorFn) {
   return mesh;
 }
 
-export async function buildProps(scene, M) {
-  const res = await fetch(BASE + 'models/seven/vegetation_instances.json');
-  if (!res.ok) throw new Error('vegetation ' + res.status);
-  const all = await res.json();
+export async function buildProps(scene, M, vegetation) {
+  const all = await (vegetation || fetchJson('models/seven/vegetation_instances.json', { priority: 0 }));
   const g = new THREE.Group();
   g.name = 'Props';
   const leaf = M.leaf || new THREE.MeshStandardMaterial({ color: '#5d7a3e', roughness: 0.85 });
@@ -113,7 +110,7 @@ export async function buildProps(scene, M) {
   const carMat = M.carBody.clone();
   carMat.vertexColors = false;
   const cars = instanced(carGeo, carMat, parked.map(([x, y, z], i) => ({ x, y, z, sx: 1, sy: 1, sz: 1, yaw: 0.15 + i })), (c, it, i) => c.set(['#f4f4f4', '#1d1f22', '#8a1b1b', '#2b4d7a'][i]));
-  if (cars) { cars.castShadow = true; g.add(cars); }
+  if (cars) { cars.castShadow = false; g.add(cars); }
 
   scene.add(g);
   return { palms: palms.length, shrubs: shrubs.length, ground: ground.length, people: people.length };
