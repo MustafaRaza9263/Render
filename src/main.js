@@ -27,8 +27,7 @@ function detectQuality() {
   const phone = /Android|iPhone|iPod|iPad|Mobile/i.test(ua);
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const mem = navigator.deviceMemory || 8;
-  const cores = navigator.hardwareConcurrency || 8;
-  if (phone || coarse || mem <= 4 || cores <= 4) return 'low';
+  if (phone || coarse || mem <= 2) return 'low';
   return 'med';
 }
 const Q = detectQuality();
@@ -238,7 +237,7 @@ async function build() {
     const { loadRealCompound } = await import('./real.js');
     realApi = loadRealCompound(scene, M, {
       onProgress: (t, msg) => setLoad(0.12 + t * 0.7, msg),
-      onShadow: () => markShadows(),
+      onShadow: () => scheduleShadows(),
     });
     const contextP = buildContext(scene, M, foliage, { site: true, veg: vegPromise });
     await realApi.firstPaint;
@@ -346,29 +345,22 @@ $('#btn-labels').onclick = () => setLabels(!labelsOn);
 $('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); requestRender(); };
 
 let gesturing = false;
-let restoreTimer = 0;
-function applyDpr(next) {
-  const rounded = Math.round(next * 100) / 100;
-  if (Math.abs(rounded - dpr) < 0.02) return;
-  dpr = rounded;
-  renderer.setPixelRatio(dpr);
-  composer.setSize(W(), H());
-  requestRender();
-}
+let lastMoveAt = 0;
 if (!SHOT) {
   controls.addEventListener('start', () => {
     gesturing = true;
-    clearTimeout(restoreTimer);
-    applyDpr(Math.max(0.65, targetDpr() * 0.62));
+    lastMoveAt = performance.now();
     requestRender();
   });
   controls.addEventListener('end', () => {
     gesturing = false;
-    clearTimeout(restoreTimer);
-    restoreTimer = setTimeout(() => { if (!gesturing) applyDpr(targetDpr()); }, 200);
+    lastMoveAt = performance.now();
     requestRender();
   });
-  controls.addEventListener('change', () => requestRender());
+  controls.addEventListener('change', () => {
+    lastMoveAt = performance.now();
+    requestRender();
+  });
 }
 
 window.addEventListener('resize', () => {
@@ -386,29 +378,57 @@ const clock = new THREE.Timer();
 let acc = 0, frames = 0;
 let booted = false, dirty = true, shadowDirty = true;
 let queued = false;
+let viewMoving = false;
+let shadowWait = false;
+let shadowTimer = 0;
+let rafId = 0;
 function markShadows() { shadowDirty = true; requestRender(); }
+function scheduleShadows() {
+  shadowWait = true;
+  clearTimeout(shadowTimer);
+  shadowTimer = setTimeout(flushShadows, 250);
+}
+function flushShadows() {
+  shadowTimer = 0;
+  if (!shadowWait) return;
+  const sinceMove = performance.now() - lastMoveAt;
+  if (sinceMove < 400) {
+    shadowTimer = setTimeout(flushShadows, 400 - sinceMove);
+    return;
+  }
+  shadowWait = false;
+  markShadows();
+}
 function enqueue() {
   if (!booted || document.hidden || queued) return;
   queued = true;
   let ran = false;
   const fire = (t) => {
-    if (ran) return;
+    if (ran || fireId !== rafId) return;
     ran = true;
+    rafId = 0;
     loop(t || performance.now());
   };
-  // rAF is the clock when the browser delivers frames. The timeout covers
-  // headless and backgrounded windows where rAF is dropped mid-chain.
-  requestAnimationFrame(fire);
-  setTimeout(() => fire(performance.now()), 32);
+  const fireId = requestAnimationFrame(fire);
+  rafId = fireId;
 }
 function requestRender() {
   dirty = true;
   enqueue();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRender(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    queued = false;
+    return;
+  }
+  requestRender();
+});
 const trafficOn = () => !!(traffic && !SHOT && params.get('traffic') !== '0');
 const FRAME_MS = 1000 / 30;
 let lastDraw = 0;
+let trafficDt = 0;
 function stats() {
   const info = renderer.info;
   window.__stats = { tris: info.render.triangles, calls: info.render.calls, fps: 1000 / Math.max(1, acc), dpr, tier: Q };
@@ -436,14 +456,23 @@ function loop(now) {
     const far = camera.position.distanceTo(focus);
     scene.fog.density = MODES[mode].fogD * (far > 900 ? 0.22 : 1);
   }
-  if (realApi) realApi.update(camera);
-  const cars = trafficOn();
-  if (cars) traffic.update(dt);
   const orbit = !!controls.autoRotate;
+  viewMoving = moving || gesturing || (!orbit && !!ctrl);
+  if (viewMoving) lastMoveAt = performance.now();
+  if (realApi) realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit });
+  if (shadowWait && viewMoving) {
+    if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }
+  } else if (shadowWait && !viewMoving && !shadowTimer) {
+    shadowTimer = setTimeout(flushShadows, 250);
+  }
+  const cars = trafficOn();
+  if (cars) trafficDt += dt; else trafficDt = 0;
   const live = moving || ctrl || cars || orbit || dirty || gesturing;
   if (M && live) { M.water.normalMap.offset.x += dt * 0.01; M.water.normalMap.offset.y += dt * 0.006; }
-  const steadyTraffic = Q === 'low' && cars && !moving && !ctrl && !orbit && !gesturing && !dirty;
-  if (live && !(steadyTraffic && now - lastDraw < FRAME_MS)) {
+  const sinceDraw = (now || performance.now()) - lastDraw;
+  const steadyTraffic = cars && !moving && !ctrl && !orbit && !gesturing && !dirty;
+  if (!document.hidden && live && !(steadyTraffic && sinceDraw < FRAME_MS - 4)) {
+    if (cars) { traffic.update(trafficDt); trafficDt = 0; }
     if (shadowDirty) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
     renderer.info.reset();
     renderer.info.autoReset = false;

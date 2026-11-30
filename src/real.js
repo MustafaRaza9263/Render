@@ -73,8 +73,11 @@ function dress(root, lib) {
  * podium and bridges are in the scene — never waits on lod0. `complete`
  * resolves once lod0 required by the URL view is attached (immediately for
  * distant views). `noteView` / `update` fetch a tower's lod0 when a close
- * view is chosen or the camera comes within LOD0_FETCH metres. lod1 stays
- * visible until that mesh is attached.
+ * view is chosen or the camera comes within LOD0_FETCH metres. lod0 parses
+ * one tower per idle callback. Background prefetch starts after about 3s of
+ * idle time and waits while the user is interacting or the camera is moving.
+ * Towers inside the lod switch distance keep their place at the front of that
+ * queue. lod1 stays visible until that mesh is attached.
  */
 export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {} } = {}) {
   const lib = M.real;
@@ -102,10 +105,19 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
   let farRoot = null;
   const lods = {};
   const lod0Jobs = new Map();
+  const lod0Queue = [];
   let armed = false;
   let lastCamera = null;
   let gltfLoader = null;
   let shellPromise = null;
+  let interacting = false;
+  let cameraMoving = false;
+  let lastActivity = 0;
+  let lod0Scheduled = false;
+  let lod0Retry = 0;
+  let bgTimer = 0;
+  const camPos = new THREE.Vector3();
+  let seenCam = false;
 
   const towerById = Object.fromEntries(REAL_TOWERS.map((t) => [t.id, t]));
 
@@ -133,37 +145,153 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     onShadow();
   }
 
-  function ensureLod0(ids, priority = 2) {
+  function onIdle(fn, timeout) {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === 'function') ric(() => fn(), { timeout });
+    else setTimeout(fn, 48);
+  }
+
+  function lod0Deferred(job) {
+    if (job.near) return false;
+    if (interacting || cameraMoving) return true;
+    return job.priority >= 3 && performance.now() - lastActivity < 3000;
+  }
+
+  function lod0Rank(job) {
+    return (job.near ? 0 : 10) + job.priority;
+  }
+
+  function pickLod0() {
+    let best = null;
+    for (const job of lod0Queue) {
+      if (job.done || job.parsing || !job.ready || lod0Deferred(job)) continue;
+      if (!best || lod0Rank(job) < lod0Rank(best)) best = job;
+    }
+    return best;
+  }
+
+  function settleLod0(job, err) {
+    job.done = true;
+    const i = lod0Queue.indexOf(job);
+    if (i >= 0) lod0Queue.splice(i, 1);
+    if (err) {
+      console.warn('lod0', job.id, err);
+      lod0Jobs.delete(job.id);
+    }
+    job.resolve();
+  }
+
+  // GLTFLoader.parse finishes on a promise, after a synchronous JSON/binary read.
+  // Hold the queue until that callback so the next tower waits for a new idle slot.
+  let lod0Busy = false;
+
+  function finishLod0(job, err, gltf) {
+    if (job.done) return;
+    try {
+      if (err) throw err;
+      dress(gltf.scene, lib);
+      attachLod0(job.id, gltf.scene);
+      settleLod0(job);
+    } catch (fail) {
+      settleLod0(job, fail);
+    }
+    lod0Busy = false;
+    pumpLod0();
+  }
+
+  function pumpLod0() {
+    if (lod0Scheduled || lod0Busy) return;
+    if (!pickLod0()) {
+      if (lod0Queue.some((job) => !job.done) && !lod0Retry) {
+        lod0Retry = setTimeout(() => { lod0Retry = 0; pumpLod0(); }, 200);
+      }
+      return;
+    }
+    if (lod0Retry) { clearTimeout(lod0Retry); lod0Retry = 0; }
+    lod0Scheduled = true;
+    onIdle(() => {
+      lod0Scheduled = false;
+      if (lod0Busy) return;
+      const job = pickLod0();
+      if (!job || !gltfLoader || !lods[job.id]) {
+        pumpLod0();
+        return;
+      }
+      if (job.fetchError) {
+        settleLod0(job, job.fetchError);
+        pumpLod0();
+        return;
+      }
+      lod0Busy = true;
+      job.parsing = true;
+      try {
+        gltfLoader.parse(
+          job.buf,
+          `${BASE}towers/`,
+          (gltf) => finishLod0(job, null, gltf),
+          (err) => finishLod0(job, err || new Error('lod0 parse failed')),
+        );
+      } catch (err) {
+        finishLod0(job, err);
+      }
+    }, 250);
+  }
+
+  function ensureLod0(ids, priority = 2, near = false) {
     const pending = [];
     for (const id of ids) {
       if (!towerById[id]) continue;
-      if (!lod0Jobs.has(id)) {
-        lod0Jobs.set(id, (async () => {
-          const buf = await fetchArrayBuffer(`models/seven/towers/${id}_lod0.glb`, { priority });
-          await shellPromise;
-          const gltf = await new Promise((resolve, reject) => {
-            gltfLoader.parse(buf, `${BASE}towers/`, resolve, reject);
-          });
-          const near = gltf.scene;
-          dress(near, lib);
-          attachLod0(id, near);
-          await nextFrame();
-        })().catch((err) => {
-          console.warn('lod0', id, err);
-          lod0Jobs.delete(id);
-        }));
+      let job = lod0Jobs.get(id);
+      if (!job) {
+        let resolve;
+        const promise = new Promise((res) => { resolve = res; });
+        job = { id, priority, near: !!near, promise, resolve, done: false, ready: false, buf: null, fetchError: null };
+        lod0Jobs.set(id, job);
+        lod0Queue.push(job);
+        fetchArrayBuffer(`models/seven/towers/${id}_lod0.glb`, { priority }).then(
+          (buf) => { job.buf = buf; job.ready = true; },
+          (err) => { job.fetchError = err; job.ready = true; },
+        ).then(() => pumpLod0());
+      } else {
+        if (near) job.near = true;
+        if (priority < job.priority) job.priority = priority;
       }
-      pending.push(lod0Jobs.get(id));
+      pending.push(job.promise);
     }
+    pumpLod0();
     return Promise.all(pending);
   }
 
+  function scheduleBackground() {
+    if (!fastConnection()) return;
+    clearTimeout(bgTimer);
+    bgTimer = setTimeout(runBackground, 3000);
+  }
+
+  function runBackground() {
+    bgTimer = 0;
+    if (!armed || !fastConnection()) return;
+    const idleFor = performance.now() - lastActivity;
+    if (interacting || cameraMoving || idleFor < 3000) {
+      bgTimer = setTimeout(runBackground, Math.max(200, 3000 - idleFor));
+      return;
+    }
+    const rest = REAL_TOWERS.map((t) => t.id).filter((id) => !lod0Jobs.has(id));
+    if (rest.length) ensureLod0(rest, 3, false);
+  }
+
   api.noteView = (name) => {
-    if (CLOSE_VIEWS.has(name)) ensureLod0(REAL_TOWERS.map((t) => t.id), 2);
+    if (CLOSE_VIEWS.has(name)) ensureLod0(REAL_TOWERS.map((t) => t.id), 2, false);
   };
 
-  api.update = (camera) => {
+  api.update = (camera, activity) => {
     lastCamera = camera;
+    const moved = seenCam && camPos.distanceToSquared(camera.position) > 1e-4;
+    camPos.copy(camera.position);
+    seenCam = true;
+    interacting = !!(activity && activity.interacting);
+    cameraMoving = !!(activity && activity.moving) || moved;
+    if (interacting || cameraMoving) lastActivity = performance.now();
     if (detail && farRoot) {
       const far = camera.position.distanceTo(COMPOUND_CENTER) > FAR_DISTANCE;
       if (detail.visible === far || farRoot.visible !== far) {
@@ -174,25 +302,28 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     }
     refreshLod(camera);
     if (!armed || !detail) return;
-    const want = [];
+    const near = [];
+    const soon = [];
+    const switchD = LOD1_DISTANCE * LOD1_DISTANCE;
+    const fetchD = LOD0_FETCH * LOD0_FETCH;
     for (const t of REAL_TOWERS) {
       const dx = camera.position.x - t.x;
       const dy = camera.position.y - LOD_Y;
       const dz = camera.position.z - t.z;
-      if (dx * dx + dy * dy + dz * dz < LOD0_FETCH * LOD0_FETCH) want.push(t.id);
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < switchD) near.push(t.id);
+      else if (d2 < fetchD) soon.push(t.id);
     }
-    if (want.length) ensureLod0(want, 2);
+    if (near.length) ensureLod0(near, 1, true);
+    if (soon.length) ensureLod0(soon, 2, false);
+    else if (!interacting && !cameraMoving) pumpLod0();
   };
 
   api.arm = () => {
     armed = true;
+    lastActivity = performance.now();
     if (lastCamera) api.update(lastCamera);
-    if (!fastConnection()) return;
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
-    idle(() => {
-      const rest = REAL_TOWERS.map((t) => t.id).filter((id) => !lod0Jobs.has(id));
-      if (rest.length) ensureLod0(rest, 3);
-    });
+    scheduleBackground();
   };
 
   shellPromise = (async () => {
