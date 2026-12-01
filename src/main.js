@@ -431,6 +431,40 @@ $('#btn-labels').onclick = () => setLabels(!labelsOn);
 $('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); requestRender(); };
 $('#btn-city').onclick = () => { setCity(!cityWant); };
 
+// ---------------- walk mode (lazy chunk) ----------------
+const WALK_FOG_D = 0.001;
+let walk = null;
+let walkLoading = null;
+function setAutoOrbit(on) {
+  controls.autoRotate = on;
+  $('#btn-orbit').classList.toggle('on', on);
+  requestRender();
+}
+function walkHost() {
+  return {
+    camera, controls, scene, renderer, canvas: renderer.domElement,
+    requestRender, setAutoOrbit,
+    isCityOn: () => cityVisible,
+    setChromeHidden(on) {
+      document.body.classList.toggle('walking', on);
+      labelRenderer.domElement.style.display = on ? 'none' : '';
+    },
+  };
+}
+async function enterWalk() {
+  if (PROCEDURAL || !booted || (walk && walk.owns)) return;
+  const btn = $('#btn-walk');
+  if (!walkLoading) walkLoading = import('./walk/walk.js').then((m) => new m.WalkMode(walkHost()));
+  btn.classList.add('busy');
+  try { walk = await walkLoading; }
+  catch (err) { console.error(err); walkLoading = null; return; }
+  finally { btn.classList.remove('busy'); }
+  tween = null;
+  walk.enter();
+}
+if (PROCEDURAL) { $('#btn-walk').hidden = true; $('.sheet-label.walk').hidden = true; }
+$('#btn-walk').onclick = () => { enterWalk(); };
+
 let gesturing = false;
 let lastMoveAt = 0;
 if (!SHOT) {
@@ -528,6 +562,8 @@ function loop(now) {
   clock.update(); const dt = Math.min(clock.getDelta(), 0.1);
   U.uTime.value += dt;
   let moving = false;
+  const walking = !!(walk && walk.owns);
+  if (walking && walk.update(dt)) moving = true;
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 1.6);
     const e = tween.t < 0.5 ? 4 * tween.t ** 3 : 1 - (-2 * tween.t + 2) ** 3 / 2;
@@ -537,11 +573,13 @@ function loop(now) {
     if (tween.t >= 1) tween = null;
     moving = true;
   }
-  const ctrl = controls.update(dt);
-  if (camera.position.y < 1.2) { camera.position.y = 1.2; moving = true; }
+  const ctrl = walking ? false : controls.update(dt);
+  if (!walking && camera.position.y < 1.2) { camera.position.y = 1.2; moving = true; }
   if (scene.fog && scene.fog.isFogExp2) {
     const far = camera.position.distanceTo(focus);
-    scene.fog.density = MODES[mode].fogD * (far > 900 ? 0.22 : 1);
+    const orbitFog = MODES[mode].fogD * (far > 900 ? 0.22 : 1);
+    const mix = walk ? walk.fogMix : 0;
+    scene.fog.density = orbitFog + (Math.max(MODES[mode].fogD, WALK_FOG_D) - orbitFog) * mix;
   }
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
@@ -571,7 +609,7 @@ function loop(now) {
     window.__frames = ++frames;
     if (frames % 30 === 0) stats();
   }
-  const keep = moving || ctrl || cars || orbit || dirty || gesturing || tween;
+  const keep = moving || ctrl || cars || orbit || dirty || gesturing || tween || (walking && walk.busy);
   if (keep) enqueue();
 }
 

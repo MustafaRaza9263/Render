@@ -1,0 +1,33 @@
+/* Walk mode HUD. Same glass tokens as the controls panel (#sheet). */
+.walk-hud{
+  position:fixed;inset:0;z-index:15;pointer-events:none;user-select:none;-webkit-user-select:none;
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#fff;
+  opacity:0;transition:opacity .35s ease;
+}
+.walk-hud.show{opacity:1}
+.walk-hud[hidden]{display:none}
+.wk-top{
+  position:absolute;top:calc(14px + env(safe-area-inset-top, 0px));right:calc(14px + env(safe-area-inset-right, 0px));
+  display:flex;gap:8px;align-items:center;
+}
+.wk-btn{
+  pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:40px;min-width:40px;padding:0 14px;border:0;border-radius:20px;cursor:pointer;color:#fff;
+  font:500 13px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  background:rgba(16,16,18,.62);
+  -webkit-backdrop-filter:blur(22px) saturate(1.65);
+  backdrop-filter:blur(22px) saturate(1.65);
+  box-shadow:0 12px 40px rgba(0,0,0,.34), inset 0 .5px 0 rgba(255,255,255,.2);
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  transition:transform .22s cubic-bezier(.22,1.15,.36,1),background-color .2s ease;
+}
+.wk-btn:hover{background:rgba(28,28,30,.72)}
+.wk-btn:active{transform:scale(.94)}
+.wk-btn:focus-visible{outline:2px solid #d8b86a;outline-offset:2px}
+.wk-exit svg{color:#d8b86a}
+@media (pointer: coarse){
+  .wk-btn{height:44px;min-width:44px;border-radius:22px;font-size:15px}
+}
+@media (prefers-reduced-motion: reduce){
+  .walk-hud,.wk-btn{transition:none}
+}

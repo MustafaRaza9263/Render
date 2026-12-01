@@ -96,6 +96,24 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f12;font-family:"H
 }
 @keyframes city-spin{to{transform:rotate(360deg)}}
 #stats{font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(235,235,245,.38);padding:8px 2px 2px;letter-spacing:.01em}
+#ui .walk-btn{
+  position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 12px 8px 8px;
+  border-radius:12px;text-align:left;color:#fff;
+  background:linear-gradient(135deg,rgba(216,184,106,.24),rgba(216,184,106,.07));
+  box-shadow:inset 0 0 0 .5px rgba(216,184,106,.55);
+  transition:transform .22s cubic-bezier(.22,1.15,.36,1),box-shadow .22s ease,background-color .22s ease;
+}
+#ui .walk-btn:hover{box-shadow:inset 0 0 0 .5px rgba(216,184,106,.9),0 6px 20px rgba(216,184,106,.16)}
+#ui .walk-btn:active{transform:scale(.97)}
+#ui .walk-btn[hidden],.sheet-label.walk[hidden]{display:none}
+.walk-ico{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#d8b86a;color:#1a1408;box-shadow:0 2px 8px rgba(216,184,106,.35)}
+.walk-txt{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0;font:600 13px/1.15 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+.walk-txt small{font-weight:400;font-size:10.5px;color:rgba(235,235,245,.55)}
+.walk-go{flex:none;width:8px;height:8px;margin-right:4px;border-top:1.6px solid #d8b86a;border-right:1.6px solid #d8b86a;transform:rotate(45deg);transition:transform .22s cubic-bezier(.22,1.15,.36,1)}
+#ui .walk-btn:hover .walk-go{transform:translate3d(3px,0,0) rotate(45deg)}
+#ui .walk-btn.busy .walk-go{width:12px;height:12px;margin-right:2px;border:1.5px solid rgba(255,255,255,.3);border-top-color:#d8b86a;border-radius:50%;transform:none;animation:city-spin .7s linear infinite}
+#ui{transition:opacity .3s ease}
+body.walking #ui{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .3s ease,visibility 0s linear .3s}
 .tlabel{display:flex;align-items:center;pointer-events:none;font:300 19px "Cormorant Garamond","Playfair Display",Didot,"Bodoni 72",Georgia,"Times New Roman",serif;letter-spacing:.16em;color:#fff;text-shadow:0 0 2px rgba(0,0,0,.6),0 1px 10px rgba(0,0,0,.75);white-space:nowrap;transition:opacity .4s}
 .tlabel .dot{width:8px;height:8px;border-radius:50%;background:#f3b77a;box-shadow:0 0 0 4px rgba(243,183,122,.32),0 0 10px rgba(255,190,120,.8);flex:none}
 .tlabel .line{height:1px;width:120px;background:linear-gradient(90deg,rgba(255,255,255,.95),rgba(255,255,255,.75));flex:none}
@@ -401,6 +419,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f12;font-family:"H
   #ui .group.toggles button.on::after{background:#d8b86a}
   #ui .group.toggles button.on::before{transform:translate3d(20px,0,0)}
   #stats{text-align:center;color:rgba(235,235,245,.45);padding:10px 4px 2px;font-size:10px}
+  #ui .walk-btn{min-height:56px;margin-top:2px;padding:10px 16px 10px 10px;border-radius:14px}
+  .walk-ico{width:36px;height:36px}
+  .walk-txt{font-size:16px}
+  .walk-txt small{font-size:12px}
   #ui .pill:focus-visible,#ui .fab:focus-visible,#ui #sheet button:focus-visible{outline:2px solid #d8b86a;outline-offset:2px}
 }
 
@@ -433,14 +455,17 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f12;font-family:"H
   #ui #btn-labels{grid-column:1;grid-row:4;border-radius:14px;background:rgba(118,118,128,.2)}
   #ui #btn-orbit{grid-column:2;grid-row:4;border-radius:14px;background:rgba(118,118,128,.2);box-shadow:none}
   #ui #btn-city{grid-column:1 / -1;grid-row:5;border-radius:14px;background:rgba(118,118,128,.2);box-shadow:none}
-  #stats{grid-column:1 / -1;grid-row:6}
+  .sheet-label.walk{display:none}
+  #ui .walk-btn{grid-column:1 / -1;grid-row:6;min-height:48px}
+  #stats{grid-column:1 / -1;grid-row:7}
 }
 
 @media (prefers-reduced-motion: reduce) {
   #sheet,#sheet-backdrop,.mobile-top,.seg-thumb,.view-thumb,.pill,.fab,#ui #views button,
   #ui .group.toggles button::before,#ui .group.toggles button::after,
-  .panel-rest,.panel-min svg{
+  .panel-rest,.panel-min svg,#ui .walk-btn,.walk-go,#ui{
     transition:none;
   }
   #btn-city.busy .sw-name::after{animation:none}
+  #ui .walk-btn.busy .walk-go{animation:none}
 }
