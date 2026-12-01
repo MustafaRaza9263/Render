@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { SPAWN } from '../data/walk_data.js';
+import { SPAWN, COMPOUND_POLY } from '../data/walk_data.js';
+import { attachDesktop } from './input-desktop.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -13,9 +14,23 @@ const WALK_NEAR = 0.2;
 const WALK_FAR = 3200;
 const PITCH_MAX = THREE.MathUtils.degToRad(85);
 const ESC_GRACE_MS = 300;
+export const WALK_SPEED = 1.6;
+export const SPRINT_SPEED = 4;
+const ACCEL = 10;
+const HINT_MS = 5000;
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function insidePoly(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i];
+    const [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
 
 export class WalkMode {
   constructor(host) {
@@ -29,6 +44,13 @@ export class WalkMode {
     this.yaw = SPAWN.yaw;
     this.pitch = SPAWN.pitch;
     this.lockReleasedAt = 0;
+    this.keys = new Set();
+    this.sprintKey = false;
+    this.vx = 0;
+    this.vz = 0;
+    this.settings = { sens: 1, speed: 1, bob: !reducedMotion() };
+    this.detachInput = null;
+    this.hintTimer = 0;
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -39,7 +61,7 @@ export class WalkMode {
   /** True while walking or flying in/out. main.js skips OrbitControls then. */
   get owns() { return this.active || !!this.flight; }
   /** True while frames are still needed even if the camera did not change this frame. */
-  get busy() { return !!this.flight; }
+  get busy() { return !!this.flight || this.keys.size > 0 || this.vx * this.vx + this.vz * this.vz > 1e-4; }
 
   buildHud() {
     const root = document.createElement('div');
@@ -51,11 +73,21 @@ export class WalkMode {
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <span>Exit</span>
         </button>
-      </div>`;
+      </div>
+      <div class="wk-reticle" aria-hidden="true"></div>
+      <div class="wk-hint" role="status" aria-live="polite"></div>`;
     document.body.appendChild(root);
     const exit = root.querySelector('.wk-exit');
     exit.addEventListener('click', () => this.exit());
-    return { root, exit };
+    return { root, exit, hint: root.querySelector('.wk-hint') };
+  }
+
+  showHint(text) {
+    const el = this.hud.hint;
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(this.hintTimer);
+    this.hintTimer = setTimeout(() => el.classList.remove('show'), HINT_MS);
   }
 
   look(dx, dy, k) {
@@ -94,15 +126,21 @@ export class WalkMode {
   arrive() {
     this.active = true;
     this.fogMix = 1;
+    this.vx = 0;
+    this.vz = 0;
     this.applyCamera(0);
-    this.hud.exit.focus({ preventScroll: true });
+    this.detachInput = attachDesktop(this, this.host.canvas);
+    this.showHint('Click to look around · W A S D to move · Shift to run · Esc to exit');
     this.host.requestRender();
   }
 
   exit() {
     if (!this.active) return;
     this.active = false;
+    if (this.detachInput) { this.detachInput(); this.detachInput = null; }
     if (document.pointerLockElement) document.exitPointerLock();
+    this.hud.hint.classList.remove('show');
+    clearTimeout(this.hintTimer);
     const cam = this.camera;
     const s = this.saved;
     this.flight = this.makeFlight(cam.position, s.pos, cam.quaternion, s.quat, cam.fov, s.fov, cam.position, -1, () => this.restore());
@@ -177,7 +215,42 @@ export class WalkMode {
       return true;
     }
     if (!this.active) return false;
+    this.stepMove(dt);
     return this.applyCamera(0);
+  }
+
+  /** Input as { x: strafe right, z: forward }, length <= 1. */
+  readInput() {
+    const k = this.keys;
+    let x = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0);
+    let z = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0);
+    const len = Math.hypot(x, z);
+    if (len > 1) { x /= len; z /= len; }
+    return { x, z, sprint: this.sprintKey };
+  }
+
+  stepMove(dt) {
+    const inp = this.readInput();
+    const speed = (inp.sprint ? SPRINT_SPEED : WALK_SPEED) * this.settings.speed;
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw) in web XZ
+    const tvx = (-sy * inp.z + cy * inp.x) * speed;
+    const tvz = (-cy * inp.z - sy * inp.x) * speed;
+    const a = 1 - Math.exp(-ACCEL * dt);
+    this.vx += (tvx - this.vx) * a;
+    this.vz += (tvz - this.vz) * a;
+    if (!inp.x && !inp.z && this.vx * this.vx + this.vz * this.vz < 1e-4) { this.vx = 0; this.vz = 0; return; }
+    this.moveBy(this.vx * dt, this.vz * dt);
+  }
+
+  /** Stage 2: flat ground at the spawn height, kept inside the compound boundary. Stage 3 replaces this. */
+  moveBy(dx, dz) {
+    const x = this.pos.x + dx;
+    const z = this.pos.z + dz;
+    if (insidePoly(x, z, COMPOUND_POLY)) { this.pos.x = x; this.pos.z = z; }
+    else if (insidePoly(x, this.pos.z, COMPOUND_POLY)) this.pos.x = x;
+    else if (insidePoly(this.pos.x, z, COMPOUND_POLY)) this.pos.z = z;
   }
 
   onKey(e) {
