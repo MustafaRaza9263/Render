@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Batch, rng } from './batch.js';
 import site from './data/site.json';
 import { buildRoadNetwork } from './roads.js';
-import { buildProps } from './props.js';
+import { buildCityDressing } from './props.js';
 
 // Roads, boundary plinth, gate apron and masjid for the real compound.
 // The front railing and lamp globes already live in podium.glb (the_wire, Helix);
@@ -83,6 +83,14 @@ function sampleArc(extra, n = 36) {
     pts.push([c[0] + Math.cos(a) * R, c[1] + Math.sin(a) * R]);
   }
   return pts;
+}
+
+function idle() {
+  return new Promise((resolve) => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === 'function') ric(() => resolve(), { timeout: 48 });
+    else requestAnimationFrame(() => resolve());
+  });
 }
 
 const INTERIOR = [20, 10];
@@ -280,21 +288,25 @@ function frontPlinth(b, line) {
   }
 }
 
-function filler(b, foliage, r, free) {
+async function filler(b, foliage, r, free) {
   const placed = [];
   const add = (x, z, w, d, h, rot) => {
     b.box(['ctxBuilding', 'ctxBuilding2', 'ctxBuilding3'][(r() * 3) | 0], x, h / 2, z, w, h, d, rot);
     b.box('ctxRoof', x, h + 0.15, z, w + 0.3, 0.3, d + 0.3, rot);
     placed.push([x, z]);
   };
-  for (let gx = -640; gx <= 640; gx += 22) for (let gz = -620; gz <= 560; gz += 22) {
-    const x = gx + (r() - 0.5) * 6, z = gz + (r() - 0.5) * 6;
-    if (Math.hypot(x, z) > 700 || r() < 0.34) continue;
-    const w = 10 + r() * 8, d = 10 + r() * 8;
-    if (!free(x, z, Math.max(w, d) / 2)) continue;
-    const h = 6 + (r() * 3 | 0) * 3.2 + (r() < 0.08 ? 10 : 0);
-    add(x, z, w, d, h, (r() < 0.8 ? 0 : 0.08));
-    if (r() < 0.7 && free(x + 11, z + 11, 3)) foliage.tree(x + 11, 0, z + 11, 5 + r() * 4, r(), 0.35);
+  let col = 0;
+  for (let gx = -640; gx <= 640; gx += 22) {
+    for (let gz = -620; gz <= 560; gz += 22) {
+      const x = gx + (r() - 0.5) * 6, z = gz + (r() - 0.5) * 6;
+      if (Math.hypot(x, z) > 700 || r() < 0.34) continue;
+      const w = 10 + r() * 8, d = 10 + r() * 8;
+      if (!free(x, z, Math.max(w, d) / 2)) continue;
+      const h = 6 + (r() * 3 | 0) * 3.2 + (r() < 0.08 ? 10 : 0);
+      add(x, z, w, d, h, (r() < 0.8 ? 0 : 0.08));
+      if (r() < 0.7 && free(x + 11, z + 11, 3)) foliage.tree(x + 11, 0, z + 11, 5 + r() * 4, r(), 0.35);
+    }
+    if (++col % 4 === 0) await idle();
   }
   for (const [x, z, w, d, h] of [[150, 160, 28, 24, 32], [196, 130, 26, 26, 30], [168, -40, 22, 36, 22], [230, 40, 40, 24, 14]]) {
     if (!free(x, z, Math.max(w, d) / 2)) continue;
@@ -305,20 +317,29 @@ function filler(b, foliage, r, free) {
     const x = (r() - 0.5) * 1200, z = (r() - 0.5) * 1100;
     if (!free(x, z, 3)) continue;
     foliage.tree(x, 0, z, 5 + r() * 5, r(), 0.45);
+    if (i % 180 === 179) await idle();
   }
 }
 
-/** Build the render-matched site. Returns road records for the traffic sim. */
-export async function buildRealContext(scene, M, foliage, opts = {}) {
+/** Roads, canal, blocks, lamps and the city ground. Parent group stays hidden until the caller shows it. */
+export async function buildRealContext(scene, M, foliage) {
+  const root = new THREE.Group();
+  root.name = 'City';
+  root.visible = false;
+  scene.add(root);
+
   const b = new Batch();
   const r = rng(7);
-  const R = site.roads;
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2400).rotateX(-Math.PI / 2), M.ground);
+  ground.position.y = 0.02;
   ground.receiveShadow = true;
   ground.name = 'ground';
-  scene.add(ground);
+  root.add(ground);
 
+  await idle();
   const net = buildRoadNetwork(b, foliage, r);
+  await idle();
+
   const boundary = frontLine(0);
   frontPlinth(b, boundary);
   leftWall(b);
@@ -336,13 +357,15 @@ export async function buildRealContext(scene, M, foliage, opts = {}) {
     for (const [pts, w] of net.corridors) if (distToPolyline(x, z, pts) < w + rad) return false;
     return true;
   };
-  filler(b, foliage, r, free);
+  await filler(b, foliage, r, free);
+  await idle();
+
   const lampPts = [];
   if (net.byId.C1_collector) lampPts.push(...lampsAlong(b, net.byId.C1_collector, 9, 4));
   if (net.byId.C2_shahrah_sb) lampsAlong(b, net.byId.C2_shahrah_sb, 10, 5);
   if (net.byId.B1_back_road) lampsAlong(b, net.byId.B1_back_road, 9, 3);
   if (net.byId.R1_left_road) lampsAlong(b, net.byId.R1_left_road, 9, 4);
-  await buildProps(scene, M, opts.veg).catch((err) => console.warn('props', err));
+  buildCityDressing(root, M);
   if (lampPts.length && !M.lampPool) {
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const x = c.getContext('2d');
@@ -356,9 +379,10 @@ export async function buildRealContext(scene, M, foliage, opts = {}) {
   const group = new THREE.Group();
   group.name = 'Site';
   b.build(group, M, { cast: false, receive: true });
-  scene.add(group);
+  root.add(group);
+  foliage.build(root, M);
 
-  const traffic = {};
-  for (const [k, v] of Object.entries(net.traffic)) if (v) traffic[k] = v;
-  return traffic;
+  const roads = {};
+  for (const [k, v] of Object.entries(net.traffic)) if (v) roads[k] = v;
+  return { roads, root };
 }

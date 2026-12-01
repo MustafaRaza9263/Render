@@ -12,8 +12,8 @@ import { buildTower } from './tower.js';
 import { buildBridges, buildPeople } from './bridges.js';
 import { buildRoofs } from './roof.js';
 import { buildPodium } from './podium.js';
-import { buildContext, Traffic } from './context.js';
 import { Foliage } from './vegetation.js';
+import { buildCompoundPlanting } from './props.js';
 import './sheet.js';
 
 const params = new URLSearchParams(location.search);
@@ -189,6 +189,95 @@ let M = null;
 let traffic = null;
 let labels = [];
 let realApi = null;
+let grassField = null;
+let fieldMat = null;
+let cityRoot = null;
+let cityReady = false;
+let cityTask = null;
+let cityWant = false;
+let cityVisible = false;
+
+function idle() {
+  return new Promise((resolve) => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === 'function') ric(() => resolve(), { timeout: 48 });
+    else requestAnimationFrame(() => resolve());
+  });
+}
+
+function addGrassField(scene, M) {
+  const map = M.T.grass.clone();
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2600 / 8, 2400 / 8);
+  map.needsUpdate = true;
+  fieldMat = M.grass.clone();
+  fieldMat.map = map;
+  fieldMat.roughness = 1;
+  fieldMat.name = 'fieldGrass';
+  fieldMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNight = U.uNight;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.22, 0.26, 0.2), uNight);`);
+  };
+  fieldMat.customProgramCacheKey = () => 'fieldGrass';
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2400).rotateX(-Math.PI / 2), fieldMat);
+  mesh.receiveShadow = true;
+  mesh.name = 'grassField';
+  scene.add(mesh);
+  return mesh;
+}
+
+function applyCityVis() {
+  cityVisible = !!(cityWant && cityReady && cityRoot);
+  if (cityRoot) cityRoot.visible = cityVisible;
+  if (grassField) grassField.visible = !cityVisible;
+}
+
+function paintCityBtn() {
+  const btn = $('#btn-city');
+  if (!btn) return;
+  const busy = cityWant && !cityReady;
+  btn.classList.toggle('on', cityWant);
+  btn.classList.toggle('busy', busy);
+  btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+}
+
+async function ensureCity() {
+  if (cityReady) return;
+  if (!cityTask) {
+    cityTask = (async () => {
+      const { buildContext, Traffic } = await import('./context.js');
+      const foliage = new Foliage();
+      const built = await buildContext(scene, M, foliage, PROCEDURAL ? {} : { site: true });
+      await idle();
+      traffic = new Traffic(built.root, M);
+      cityRoot = built.root;
+      cityReady = true;
+    })().catch((err) => { cityTask = null; throw err; });
+  }
+  await cityTask;
+}
+
+async function setCity(on) {
+  cityWant = on;
+  paintCityBtn();
+  if (on && !cityReady) {
+    try { await ensureCity(); }
+    catch (err) {
+      console.error(err);
+      cityWant = false;
+      paintCityBtn();
+      return;
+    }
+  }
+  applyCityVis();
+  paintCityBtn();
+  if (M && M.lampPool) M.lampPool.opacity = U.uNight.value * 0.1;
+  markShadows();
+  requestRender();
+}
 function addLabel(name, x, y, z, side) {
   const el = document.createElement('div');
   el.className = 'tlabel ' + side;
@@ -202,8 +291,9 @@ async function build() {
   setLoad(0.05, 'Creating materials');
   await frame();
   M = createMaterials(renderer.capabilities.getMaxAnisotropy());
-  const foliage = new Foliage();
+  grassField = addGrassField(scene, M);
   if (PROCEDURAL) {
+    const foliage = new Foliage();
     const people = [];
     setLoad(0.15, 'Modelling seven towers · 35 floors');
     await frame();
@@ -217,10 +307,6 @@ async function build() {
     setLoad(0.6, 'Podium, terraces & entrance');
     await frame();
     buildPodium(scene, M, foliage);
-    setLoad(0.72, 'Roads, flyover, canal & neighbourhood');
-    await frame();
-    await buildContext(scene, M, foliage);
-    traffic = new Traffic(scene, M);
     setLoad(0.85, 'Landscaping');
     await frame();
     foliage.build(scene, M);
@@ -239,17 +325,17 @@ async function build() {
       onProgress: (t, msg) => setLoad(0.12 + t * 0.7, msg),
       onShadow: () => scheduleShadows(),
     });
-    const contextP = buildContext(scene, M, foliage, { site: true, veg: vegPromise });
+    const plantingP = buildCompoundPlanting(scene, M, vegPromise);
     await realApi.firstPaint;
-    setLoad(0.86, 'Roads, flyover, canal & neighbourhood');
-    await contextP;
-    traffic = new Traffic(scene, M);
     setLoad(0.86, 'Landscaping');
-    await frame();
-    foliage.build(scene, M);
+    await plantingP;
     for (const t of realApi.towers) addLabel(t.id, t.x, 102, t.z, t.x < 15 ? 'left' : 'right');
     const sub = document.querySelector('#ui .title small');
     if (sub) sub.textContent = 'Real exterior · 7 towers · podium · sky-bridges';
+  }
+  if (params.get('city') === '1') {
+    setLoad(0.92, 'Loading the city');
+    await setCity(true);
   }
   setLoad(0.95, 'Lighting');
   await frame();
@@ -343,6 +429,7 @@ let labelsOn = params.get('labels') === '1';
 const setLabels = (on) => { labelsOn = on; document.body.classList.toggle('labels-off', !on); $('#btn-labels').classList.toggle('on', on); };
 $('#btn-labels').onclick = () => setLabels(!labelsOn);
 $('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $('#btn-orbit').classList.toggle('on', controls.autoRotate); requestRender(); };
+$('#btn-city').onclick = () => { setCity(!cityWant); };
 
 let gesturing = false;
 let lastMoveAt = 0;
@@ -425,7 +512,7 @@ document.addEventListener('visibilitychange', () => {
   }
   requestRender();
 });
-const trafficOn = () => !!(traffic && !SHOT && params.get('traffic') !== '0');
+const trafficOn = () => !!(traffic && cityVisible && !SHOT && params.get('traffic') !== '0');
 const FRAME_MS = 1000 / 30;
 let lastDraw = 0;
 let trafficDt = 0;

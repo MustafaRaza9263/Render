@@ -44,31 +44,44 @@
         </button>
       </div>
       <div class="sheet-body">
-        <div class="title" id="sheet-title"><span class="g">7</span> THE SEVEN <small>35 floors · 7 towers · The Connect @ 20F</small></div>
-        <div class="sheet-label time">Time</div>
-        <div class="group" id="modes" role="group" aria-label="Time of day">
-          <span class="seg-thumb" aria-hidden="true"></span>
-          <button data-mode="day" class="on">Day</button>
-          <button data-mode="dusk">Dusk</button>
-          <button data-mode="night">Night</button>
+        <div class="title-row">
+          <div class="title" id="sheet-title"><span class="g">7</span> THE SEVEN <small>35 floors · 7 towers · The Connect @ 20F</small></div>
+          <button type="button" class="panel-min" id="panel-min" aria-expanded="true" aria-controls="panel-rest" aria-label="Minimise controls">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M6 14l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
-        <div class="sheet-label view">View</div>
-        <div class="group" id="views" role="group" aria-label="Camera view">
-          <button data-view="aerial" class="on">Aerial</button>
-          <button data-view="cam02">Bird's eye</button>
-          <button data-view="rear">Rear</button>
-          <button data-view="top">Top</button>
-          <button data-view="iso">Isometric</button>
-          <button data-view="street">Street level</button>
-          <button data-view="courtyard">Courtyard look-up</button>
-          <button data-view="bridge">Skybridge</button>
+        <div class="panel-rest" id="panel-rest">
+          <div class="panel-rest-inner">
+            <div class="sheet-label time">Light</div>
+            <div class="group" id="modes" role="group" aria-label="Time of day">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button data-mode="day" class="on">Day</button>
+              <button data-mode="dusk">Dusk</button>
+              <button data-mode="night">Night</button>
+            </div>
+            <div class="sheet-label view">View</div>
+            <div class="group" id="views" role="group" aria-label="Camera view">
+              <span class="view-thumb" aria-hidden="true"></span>
+              <button data-view="aerial" class="on">Aerial</button>
+              <button data-view="cam02">Bird's eye</button>
+              <button data-view="rear">Rear</button>
+              <button data-view="top">Top</button>
+              <button data-view="iso">Isometric</button>
+              <button data-view="street">Street level</button>
+              <button data-view="courtyard">Courtyard look-up</button>
+              <button data-view="bridge">Skybridge</button>
+            </div>
+            <div class="sheet-label display">Display</div>
+            <div class="group toggles" role="group" aria-label="Display">
+              <button type="button" id="btn-labels">Labels</button>
+              <button type="button" id="btn-orbit">Auto-orbit</button>
+              <button type="button" id="btn-city" aria-pressed="false"><span class="sw-name">City</span></button>
+            </div>
+            <div id="stats"></div>
+          </div>
         </div>
-        <div class="sheet-label display">Display</div>
-        <div class="group toggles" role="group" aria-label="Display">
-          <button id="btn-labels">Labels</button>
-          <button id="btn-orbit">Auto-orbit</button>
-        </div>
-        <div id="stats"></div>
       </div>
     </div>
   </div>
