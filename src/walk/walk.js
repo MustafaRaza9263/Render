@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SPAWN } from '../data/walk_data.js';
 import { attachDesktop } from './input-desktop.js';
+import { attachTouch } from './input-touch.js';
 import { createGround } from './ground.js';
 import './walk.css';
 
@@ -25,6 +26,7 @@ const BOB_AMP = 0.028; // m at walking pace
 const BOB_STRIDE = 0.75; // m per step
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class WalkMode {
@@ -41,6 +43,10 @@ export class WalkMode {
     this.lockReleasedAt = 0;
     this.keys = new Set();
     this.sprintKey = false;
+    this.sprintToggle = false;
+    this.stick = { x: 0, y: 0 };
+    this.onBump = null;
+    this.touch = coarsePointer();
     this.vx = 0;
     this.vz = 0;
     this.settings = { sens: 1, speed: 1, bob: !reducedMotion() };
@@ -62,13 +68,13 @@ export class WalkMode {
   get owns() { return this.active || !!this.flight; }
   /** True while frames are still needed even if the camera did not change this frame. */
   get busy() {
-    return !!this.flight || this.keys.size > 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
+    return !!this.flight || this.keys.size > 0 || this.stick.x !== 0 || this.stick.y !== 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
       || Math.abs(this.eyeY - this.pos.h - EYE) > 0.002 || this.bobAmp > 0.001;
   }
 
   buildHud() {
     const root = document.createElement('div');
-    root.className = 'walk-hud';
+    root.className = this.touch ? 'walk-hud touch' : 'walk-hud';
     root.hidden = true;
     root.innerHTML = `
       <div class="wk-top">
@@ -78,11 +84,21 @@ export class WalkMode {
         </button>
       </div>
       <div class="wk-reticle" aria-hidden="true"></div>
+      ${this.touch ? `
+      <div class="wk-look-zone"></div>
+      <div class="wk-stick-zone"><div class="wk-stick" aria-hidden="true"><div class="wk-knob"></div></div></div>
+      <button type="button" class="wk-btn wk-round wk-sprint" aria-label="Run" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="14.5" cy="4.5" r="2" fill="currentColor"/><path d="M5 20l3.5-4.5 2.5 1.5 1.5-5 3 3.5h3.5M8.5 9.5l3-2.5 3 1.5-2 5M4 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>` : ''}
       <div class="wk-hint" role="status" aria-live="polite"></div>`;
     document.body.appendChild(root);
     const exit = root.querySelector('.wk-exit');
     exit.addEventListener('click', () => this.exit());
-    return { root, exit, hint: root.querySelector('.wk-hint') };
+    return {
+      root, exit, hint: root.querySelector('.wk-hint'),
+      lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
+      stick: root.querySelector('.wk-stick'), knob: root.querySelector('.wk-knob'), sprint: root.querySelector('.wk-sprint'),
+    };
   }
 
   showHint(text) {
@@ -137,8 +153,13 @@ export class WalkMode {
     this.vx = 0;
     this.vz = 0;
     this.applyCamera(0);
-    this.detachInput = attachDesktop(this, this.host.canvas);
-    this.showHint('Click to look around · W A S D to move · Shift to run · Esc to exit');
+    if (this.touch) {
+      this.detachInput = attachTouch(this);
+      this.showHint('Left thumb to walk · drag to look around');
+    } else {
+      this.detachInput = attachDesktop(this, this.host.canvas);
+      this.showHint('Click to look around · W A S D to move · Shift to run · Esc to exit');
+    }
     this.host.requestRender();
   }
 
@@ -247,11 +268,11 @@ export class WalkMode {
   /** Input as { x: strafe right, z: forward }, length <= 1. */
   readInput() {
     const k = this.keys;
-    let x = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0);
-    let z = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0);
+    let x = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0) + this.stick.x;
+    let z = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0) + this.stick.y;
     const len = Math.hypot(x, z);
     if (len > 1) { x /= len; z /= len; }
-    return { x, z, sprint: this.sprintKey };
+    return { x, z, sprint: this.sprintKey || this.sprintToggle };
   }
 
   stepMove(dt) {
@@ -271,6 +292,7 @@ export class WalkMode {
 
   moveBy(dx, dz) {
     this.bumped = this.ground.move(this.pos, dx, dz);
+    if (this.bumped && this.onBump) this.onBump();
   }
 
   onKey(e) {
