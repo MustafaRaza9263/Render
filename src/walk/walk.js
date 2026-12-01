@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { SPAWN, COMPOUND_POLY } from '../data/walk_data.js';
+import { SPAWN } from '../data/walk_data.js';
 import { attachDesktop } from './input-desktop.js';
+import { createGround } from './ground.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -18,19 +19,13 @@ export const WALK_SPEED = 1.6;
 export const SPRINT_SPEED = 4;
 const ACCEL = 10;
 const HINT_MS = 5000;
+const EYE_RISE = 12;   // 1/s, eye follows steps up
+const EYE_FALL = 8;    // 1/s, eye follows steps down
+const BOB_AMP = 0.028; // m at walking pace
+const BOB_STRIDE = 0.75; // m per step
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-function insidePoly(x, z, poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, zi] = poly[i];
-    const [xj, zj] = poly[j];
-    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-  }
-  return inside;
-}
 
 export class WalkMode {
   constructor(host) {
@@ -51,6 +46,11 @@ export class WalkMode {
     this.settings = { sens: 1, speed: 1, bob: !reducedMotion() };
     this.detachInput = null;
     this.hintTimer = 0;
+    this.ground = null;
+    this.eyeY = SPAWN.ground + EYE;
+    this.bobPhase = 0;
+    this.bobAmp = 0;
+    this.bumped = false;
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -61,7 +61,10 @@ export class WalkMode {
   /** True while walking or flying in/out. main.js skips OrbitControls then. */
   get owns() { return this.active || !!this.flight; }
   /** True while frames are still needed even if the camera did not change this frame. */
-  get busy() { return !!this.flight || this.keys.size > 0 || this.vx * this.vx + this.vz * this.vz > 1e-4; }
+  get busy() {
+    return !!this.flight || this.keys.size > 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
+      || Math.abs(this.eyeY - this.pos.h - EYE) > 0.002 || this.bobAmp > 0.001;
+  }
 
   buildHud() {
     const root = document.createElement('div');
@@ -96,7 +99,7 @@ export class WalkMode {
     this.host.requestRender();
   }
 
-  eyePosition(out) { return out.set(this.pos.x, this.pos.h + EYE, this.pos.z); }
+  eyePosition(out) { return out.set(this.pos.x, this.eyeY, this.pos.z); }
   lookQuaternion(out) { this._euler.set(this.pitch, this.yaw, 0); return out.setFromEuler(this._euler); }
 
   enter() {
@@ -111,7 +114,12 @@ export class WalkMode {
     };
     this.host.setAutoOrbit(false);
     controls.enabled = false;
-    this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = SPAWN.ground;
+    if (!this.ground) this.ground = createGround(this.host.isCityOn());
+    this.ground.setCity(this.host.isCityOn());
+    const h = this.ground.heightAt(SPAWN.x, SPAWN.z);
+    this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = h === h ? h : SPAWN.ground;
+    this.eyeY = this.pos.h + EYE;
+    this.bobAmp = 0;
     this.yaw = SPAWN.yaw; this.pitch = SPAWN.pitch;
     camera.near = WALK_NEAR; camera.far = WALK_FAR; camera.updateProjectionMatrix();
     const to = this.eyePosition(new THREE.Vector3());
@@ -216,7 +224,24 @@ export class WalkMode {
     }
     if (!this.active) return false;
     this.stepMove(dt);
-    return this.applyCamera(0);
+    return this.applyCamera(this.stepEye(dt));
+  }
+
+  /** Smooth the eye onto ground + EYE and return the head-bob offset. */
+  stepEye(dt) {
+    const target = this.pos.h + EYE;
+    const d = target - this.eyeY;
+    this.eyeY += d * (1 - Math.exp(-(d > 0 ? EYE_RISE : EYE_FALL) * dt));
+    if (Math.abs(target - this.eyeY) < 0.002) this.eyeY = target;
+    const speed = Math.hypot(this.vx, this.vz);
+    if (this.settings.bob && speed > 0.2) {
+      this.bobPhase += (2 * Math.PI * Math.min(speed / BOB_STRIDE, 2.6) / 2) * dt;
+      this.bobAmp += (BOB_AMP * Math.min(1.5, speed / WALK_SPEED) - this.bobAmp) * (1 - Math.exp(-6 * dt));
+    } else {
+      this.bobAmp *= Math.exp(-8 * dt);
+      if (this.bobAmp < 0.001) this.bobAmp = 0;
+    }
+    return Math.abs(Math.sin(this.bobPhase)) * this.bobAmp * 2 - this.bobAmp;
   }
 
   /** Input as { x: strafe right, z: forward }, length <= 1. */
@@ -244,13 +269,8 @@ export class WalkMode {
     this.moveBy(this.vx * dt, this.vz * dt);
   }
 
-  /** Stage 2: flat ground at the spawn height, kept inside the compound boundary. Stage 3 replaces this. */
   moveBy(dx, dz) {
-    const x = this.pos.x + dx;
-    const z = this.pos.z + dz;
-    if (insidePoly(x, z, COMPOUND_POLY)) { this.pos.x = x; this.pos.z = z; }
-    else if (insidePoly(x, this.pos.z, COMPOUND_POLY)) this.pos.x = x;
-    else if (insidePoly(this.pos.x, z, COMPOUND_POLY)) this.pos.z = z;
+    this.bumped = this.ground.move(this.pos, dx, dz);
   }
 
   onKey(e) {
