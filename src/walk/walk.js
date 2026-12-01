@@ -3,6 +3,7 @@ import { SPAWN } from '../data/walk_data.js';
 import { attachDesktop } from './input-desktop.js';
 import { attachTouch } from './input-touch.js';
 import { createGround } from './ground.js';
+import { Minimap } from './minimap.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -24,10 +25,24 @@ const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
 const BOB_AMP = 0.028; // m at walking pace
 const BOB_STRIDE = 0.75; // m per step
-
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const SETTINGS_KEY = 'seven.walk.v1';
+
+function loadSettings() {
+  const out = { sens: 1, speed: 1, bob: !reducedMotion() };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (raw) {
+      if (raw.sens >= 0.4 && raw.sens <= 2) out.sens = raw.sens;
+      if (raw.speed >= 0.75 && raw.speed <= 1.5) out.speed = raw.speed;
+      if (typeof raw.bob === 'boolean') out.bob = raw.bob;
+    }
+  } catch { /* private mode */ }
+  return out;
+}
 
 export class WalkMode {
   constructor(host) {
@@ -49,7 +64,8 @@ export class WalkMode {
     this.touch = coarsePointer();
     this.vx = 0;
     this.vz = 0;
-    this.settings = { sens: 1, speed: 1, bob: !reducedMotion() };
+    this.settings = loadSettings();
+    this.minimap = null;
     this.detachInput = null;
     this.hintTimer = 0;
     this.ground = null;
@@ -77,11 +93,22 @@ export class WalkMode {
     root.className = this.touch ? 'walk-hud touch' : 'walk-hud';
     root.hidden = true;
     root.innerHTML = `
+      <div class="wk-map" aria-hidden="true"><canvas></canvas><span class="wk-north">N</span></div>
       <div class="wk-top">
+        <button type="button" class="wk-btn wk-gear" aria-label="Walk settings" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        </button>
         <button type="button" class="wk-btn wk-exit" aria-label="Exit walk mode">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <span>Exit</span>
         </button>
+      </div>
+      <div class="wk-pop" role="dialog" aria-label="Walk settings" aria-hidden="true">
+        <label class="wk-row"><span>Look sensitivity <output data-out="sens"></output></span>
+          <input type="range" data-set="sens" min="0.4" max="2" step="0.1"></label>
+        <label class="wk-row"><span>Walking speed <output data-out="speed"></output></span>
+          <input type="range" data-set="speed" min="0.75" max="1.5" step="0.05"></label>
+        <button type="button" class="wk-switch" data-set="bob" role="switch" aria-checked="true">Head bob</button>
       </div>
       <div class="wk-reticle" aria-hidden="true"></div>
       ${this.touch ? `
@@ -94,11 +121,55 @@ export class WalkMode {
     document.body.appendChild(root);
     const exit = root.querySelector('.wk-exit');
     exit.addEventListener('click', () => this.exit());
+    this.wireSettings(root);
     return {
       root, exit, hint: root.querySelector('.wk-hint'),
+      map: root.querySelector('.wk-map canvas'), gear: root.querySelector('.wk-gear'), pop: root.querySelector('.wk-pop'),
       lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
       stick: root.querySelector('.wk-stick'), knob: root.querySelector('.wk-knob'), sprint: root.querySelector('.wk-sprint'),
     };
+  }
+
+  wireSettings(root) {
+    const pop = root.querySelector('.wk-pop');
+    const gear = root.querySelector('.wk-gear');
+    const sens = pop.querySelector('[data-set="sens"]');
+    const speed = pop.querySelector('[data-set="speed"]');
+    const bob = pop.querySelector('[data-set="bob"]');
+    const paint = () => {
+      const st = this.settings;
+      sens.value = String(st.sens);
+      speed.value = String(st.speed);
+      pop.querySelector('[data-out="sens"]').textContent = `${st.sens.toFixed(1)}×`;
+      pop.querySelector('[data-out="speed"]').textContent = `${(WALK_SPEED * st.speed).toFixed(1)} m/s`;
+      bob.classList.toggle('on', st.bob);
+      bob.setAttribute('aria-checked', st.bob ? 'true' : 'false');
+    };
+    const save = () => {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* private mode */ }
+      paint();
+    };
+    sens.addEventListener('input', () => { this.settings.sens = +sens.value; save(); });
+    speed.addEventListener('input', () => { this.settings.speed = +speed.value; save(); });
+    bob.addEventListener('click', () => { this.settings.bob = !this.settings.bob; save(); });
+    const close = () => {
+      pop.classList.remove('open');
+      pop.setAttribute('aria-hidden', 'true');
+      gear.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', onOutside, true);
+    };
+    const onOutside = (e) => { if (!pop.contains(e.target) && !gear.contains(e.target)) close(); };
+    gear.addEventListener('click', () => {
+      if (pop.classList.contains('open')) { close(); return; }
+      if (document.pointerLockElement) document.exitPointerLock();
+      paint();
+      pop.classList.add('open');
+      pop.setAttribute('aria-hidden', 'false');
+      gear.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', onOutside, true);
+    });
+    this.closeSettings = close;
+    paint();
   }
 
   showHint(text) {
@@ -153,6 +224,9 @@ export class WalkMode {
     this.vx = 0;
     this.vz = 0;
     this.applyCamera(0);
+    if (!this.minimap) this.minimap = new Minimap(this.ground, this.hud.map);
+    this.minimap.last = '';
+    this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
     if (this.touch) {
       this.detachInput = attachTouch(this);
       this.showHint('Left thumb to walk · drag to look around');
@@ -169,6 +243,7 @@ export class WalkMode {
     if (this.detachInput) { this.detachInput(); this.detachInput = null; }
     if (document.pointerLockElement) document.exitPointerLock();
     this.hud.hint.classList.remove('show');
+    this.closeSettings();
     clearTimeout(this.hintTimer);
     const cam = this.camera;
     const s = this.saved;
@@ -245,7 +320,9 @@ export class WalkMode {
     }
     if (!this.active) return false;
     this.stepMove(dt);
-    return this.applyCamera(this.stepEye(dt));
+    const changed = this.applyCamera(this.stepEye(dt));
+    if (changed) this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
+    return changed;
   }
 
   /** Smooth the eye onto ground + EYE and return the head-bob offset. */
@@ -299,6 +376,7 @@ export class WalkMode {
     if (e.key !== 'Escape' || !this.active || document.pointerLockElement) return;
     if (performance.now() - this.lockReleasedAt < ESC_GRACE_MS) return;
     e.preventDefault();
+    if (this.hud.pop.classList.contains('open')) { this.closeSettings(); this.hud.gear.focus({ preventScroll: true }); return; }
     this.exit();
   }
 }
