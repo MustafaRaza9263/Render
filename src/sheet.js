@@ -17,8 +17,16 @@ const reduceMq = window.matchMedia('(prefers-reduced-motion: reduce)');
 const reduce = () => reduceMq.matches;
 const isMobile = () => mq.matches;
 
+const minBtn = document.querySelector('#panel-min');
+minBtn?.addEventListener('click', () => {
+  if (isMobile()) return;
+  const collapsed = ui.classList.toggle('collapsed');
+  minBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  minBtn.setAttribute('aria-label', collapsed ? 'Expand controls' : 'Minimise controls');
+});
+
 function syncPressed() {
-  document.querySelectorAll('#views button, #modes button, #btn-labels, #btn-orbit').forEach((b) => {
+  document.querySelectorAll('#views button, #modes button, #btn-labels, #btn-orbit, #btn-city').forEach((b) => {
     b.setAttribute('aria-pressed', b.classList.contains('on') ? 'true' : 'false');
   });
   const on = views?.querySelector('button.on');

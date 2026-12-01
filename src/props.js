@@ -72,11 +72,11 @@ function instanced(geo, mat, items, colorFn) {
   return mesh;
 }
 
-export async function buildProps(scene, M, vegetation) {
+/** Compound planting from vegetation_instances.json. Not part of the city toggle. */
+export async function buildCompoundPlanting(scene, M, vegetation) {
   const all = await (vegetation || fetchJson('models/seven/vegetation_instances.json', { priority: 0 }));
   const g = new THREE.Group();
-  g.name = 'Props';
-  const leaf = M.leaf || new THREE.MeshStandardMaterial({ color: '#5d7a3e', roughness: 0.85 });
+  g.name = 'CompoundPlanting';
   const palmMat = new THREE.MeshStandardMaterial({ color: '#6e8f45', roughness: 0.8 });
   const shrubMat = new THREE.MeshStandardMaterial({ color: '#4f6b38', roughness: 0.9 });
   const groundMat = new THREE.MeshStandardMaterial({ color: '#5a7548', roughness: 0.95 });
@@ -91,8 +91,14 @@ export async function buildProps(scene, M, vegetation) {
   const sm = instanced(shrubGeo(), shrubMat, shrubs, (c, it, i) => c.setHSL(0.26, 0.35, 0.22 + (i % 5) * 0.03));
   const gm = instanced(groundGeo(), groundMat, ground);
   for (const m of [pm, sm, gm]) if (m) g.add(m);
+  scene.add(g);
+  return { palms: palms.length, shrubs: shrubs.length, ground: ground.length };
+}
 
-  // a light sprinkle of people at the gate, on the podium deck and by the courts
+/** Parked cars and people. Shown only with the city. */
+export function buildCityDressing(parent, M) {
+  const g = new THREE.Group();
+  g.name = 'CityDressing';
   const people = [
     [-26, 0, 82], [-21, 0, 80], [-24, 0, 76], [-18, 0, 86],
     [-8, 30.5, 8], [6, 30.5, -6], [18, 30.5, -12], [-30, 30.5, -20],
@@ -101,8 +107,6 @@ export async function buildProps(scene, M, vegetation) {
   const personMat = new THREE.MeshStandardMaterial({ color: '#d7d2c8', roughness: 0.8 });
   const peopleMesh = instanced(personGeo(), personMat, people, (c, it, i) => c.setHSL(0.08 + (i % 4) * 0.04, 0.25, 0.35 + (i % 3) * 0.08));
   if (peopleMesh) g.add(peopleMesh);
-
-  // parked cars at the gate drop-off; moving cars stay on the traffic sim
   const parked = [[-28, 0.05, 90], [-20, 0.05, 92], [-16, 0.05, 86], [-30, 0.05, 84]];
   const body = new THREE.BoxGeometry(4.2, 0.7, 1.8).translate(0, 0.55, 0);
   const cabin = new THREE.BoxGeometry(2.2, 0.55, 1.6).translate(-0.2, 1.15, 0);
@@ -111,7 +115,6 @@ export async function buildProps(scene, M, vegetation) {
   carMat.vertexColors = false;
   const cars = instanced(carGeo, carMat, parked.map(([x, y, z], i) => ({ x, y, z, sx: 1, sy: 1, sz: 1, yaw: 0.15 + i })), (c, it, i) => c.set(['#f4f4f4', '#1d1f22', '#8a1b1b', '#2b4d7a'][i]));
   if (cars) { cars.castShadow = false; g.add(cars); }
-
-  scene.add(g);
-  return { palms: palms.length, shrubs: shrubs.length, ground: ground.length, people: people.length };
+  parent.add(g);
+  return g;
 }

@@ -5,6 +5,14 @@ import { buildRealContext } from './site.js';
 const V = (x, z) => new THREE.Vector3(x, 0, z);
 export const ROADS = {};
 
+function idle() {
+  return new Promise((resolve) => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === 'function') ric(() => resolve(), { timeout: 48 });
+    else requestAnimationFrame(() => resolve());
+  });
+}
+
 function ribbon(b, key, pts, width, yf, { closed = false, vScale = 24 } = {}) {
   const n = pts.length; const pos = [], nor = [], uv = [], idx = [];
   let acc = 0;
@@ -70,11 +78,16 @@ function distToPolyline(x, z, pts) {
 
 export async function buildContext(scene, M, foliage, opts = {}) {
   if (opts.site) {
-    const roads = await buildRealContext(scene, M, foliage, opts);
+    const built = await buildRealContext(scene, M, foliage);
     for (const k of Object.keys(ROADS)) delete ROADS[k];
-    Object.assign(ROADS, roads);
-    return { lamps: [] };
+    Object.assign(ROADS, built.roads);
+    return { lamps: [], root: built.root };
   }
+  const root = new THREE.Group();
+  root.name = 'City';
+  root.visible = false;
+  scene.add(root);
+  await idle();
   const b = new Batch();
   const r = rng(1234);
   // When the real compound is loaded, keep the old road network but push the
@@ -133,7 +146,7 @@ export async function buildContext(scene, M, foliage, opts = {}) {
     const pts = [new THREE.Vector2(-2200, edge[0].z), ...edge.map(p => new THREE.Vector2(p.x, p.z)), new THREE.Vector2(2200, edge[edge.length - 1].z), new THREE.Vector2(2200, sd * 2200), new THREE.Vector2(-2200, sd * 2200)];
     const shape = new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)));
     const sg = new THREE.ShapeGeometry(shape); sg.rotateX(-Math.PI / 2);
-    const gm = new THREE.Mesh(sg, M.ground); gm.receiveShadow = true; gm.name = 'ground'; scene.add(gm);
+    const gm = new THREE.Mesh(sg, M.ground); gm.position.y = 0.02; gm.receiveShadow = true; gm.name = 'ground'; root.add(gm);
   }
   for (let i = 0; i < 160; i++) { const p = canalPts[(r() * canalPts.length) | 0]; foliage.blob(p.x + (r() - 0.5) * 6, -5.3, p.z + (r() - 0.5) * 26, 1.2, 0.6, 1.2, r() * 0.5 + 0.3); }
   // service road beyond canal
@@ -200,6 +213,7 @@ export async function buildContext(scene, M, foliage, opts = {}) {
     for (let i = 0; i < 8; i++) foliage.palm(mx - 14 + r() * 28, 0.2, mz + (r() < 0.5 ? -1 : 1) * 13.5, 6 + r() * 3, r());
   }
 
+  await idle();
   // --- surrounding blocks (rejection-sampled) ---
   const polylines = [mainPts, expPts, backPts, sidePts, nsPts, flyPts];
   const widths = [11, 13, 7, 8, 9, 9];
@@ -220,7 +234,9 @@ export async function buildContext(scene, M, foliage, opts = {}) {
     placed.push([x, z]);
   };
   // dense low-rise neighbourhood (grid with jitter)
-  for (let gx = -640; gx <= 640; gx += 22) for (let gz = -620; gz <= 560; gz += 22) {
+  let col = 0;
+  for (let gx = -640; gx <= 640; gx += 22) {
+    for (let gz = -620; gz <= 560; gz += 22) {
     const x = gx + (r() - 0.5) * 6, z = gz + (r() - 0.5) * 6;
     const dist = Math.hypot(x, z);
     if (dist > 700) continue;
@@ -230,6 +246,8 @@ export async function buildContext(scene, M, foliage, opts = {}) {
     const h = 6 + (r() * 3 | 0) * 3.2 + (r() < 0.08 ? 10 : 0);
     add(x, z, w, d, h, (r() < 0.8 ? 0 : 0.2) + 0.04);
     if (r() < 0.75 && free(x + 11, z + 11, 3)) foliage.tree(x + 11, 0, z + 11, 5 + r() * 4, r(), 0.3);
+    }
+    if (++col % 4 === 0) await idle();
   }
   // mid-rise apartment blocks across the road (front-right) like the refs
   for (const [x, z, w, d, h] of [[150, 150, 30, 26, 34], [192, 120, 28, 28, 34], [232, 92, 28, 26, 34], [168, -30, 22, 40, 24], [205, -60, 22, 34, 28]]) {
@@ -281,19 +299,21 @@ export async function buildContext(scene, M, foliage, opts = {}) {
     const m = new THREE.Matrix4();
     lamps.forEach(([x0, y, z], i) => { m.makeScale(11, 1, 11).setPosition(x0, y + 0.3, z); im.setMatrixAt(i, m); });
     im.renderOrder = 2; im.name = 'lampPools';
-    scene.add(im);
+    root.add(im);
   }
+  await idle();
   const gx = new THREE.Group(); gx.name = 'Context';
   b.build(gx, M, { cast: false });
   // allow building shells near the site to cast
   gx.children.forEach(m => { if (['ctxBuilding', 'ctxBuilding2', 'ctxBuilding3', 'concrete', 'mosque'].includes(m.name)) m.castShadow = true; });
-  scene.add(gx);
-  return { lamps };
+  root.add(gx);
+  foliage.build(root, M);
+  return { lamps, root };
 }
 
 // ---------------- traffic ----------------
 export class Traffic {
-  constructor(scene, M) {
+  constructor(parent, M) {
     const body = new THREE.BoxGeometry(4.4, 0.75, 1.85).translate(0, 0.65, 0).toNonIndexed();
     const cabin = new THREE.BoxGeometry(2.3, 0.62, 1.6).translate(-0.25, 1.3, 0).toNonIndexed();
     const geo = mergeG([body, cabin]);
@@ -322,7 +342,7 @@ export class Traffic {
     const c = new THREE.Color();
     this.cars.forEach((car, i) => this.body.setColorAt(i, c.set(car.color)));
     this.body.frustumCulled = false; this.lights.frustumCulled = false;
-    scene.add(this.body, this.lights);
+    parent.add(this.body, this.lights);
     this._m = new THREE.Matrix4(); this._p = new THREE.Vector3(); this._t = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1);
     this.update(0);
   }
