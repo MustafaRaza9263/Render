@@ -120,7 +120,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f12;font-family:"H
   .title-row,.panel-rest,.panel-rest-inner{display:contents}
   .panel-min{display:none}
   #ui.collapsed .panel-rest{opacity:1}
-  #views .view-thumb{display:none}
+  #ui #views .view-thumb{display:none}
   #sheet,#sheet *{box-sizing:border-box}
   .mobile-top{
     display:flex;

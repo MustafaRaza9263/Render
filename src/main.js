@@ -219,7 +219,7 @@ function addGrassField(scene, M) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uNight;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.22, 0.26, 0.2), uNight);`);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.58, 0.46), uNight);`);
   };
   fieldMat.customProgramCacheKey = () => 'fieldGrass';
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2400).rotateX(-Math.PI / 2), fieldMat);
