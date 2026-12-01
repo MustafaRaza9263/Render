@@ -158,7 +158,11 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
   }
 
   function lod0Rank(job) {
-    return (job.near ? 0 : 10) + job.priority;
+    const base = (job.near ? 0 : 10) + job.priority;
+    const t = towerById[job.id];
+    if (!seenCam || !t) return base;
+    // Closest tower first within the same band (distance / 1000 stays below 1).
+    return base + Math.min(0.999, Math.hypot(camPos.x - t.x, camPos.z - t.z) / 1000);
   }
 
   function pickLod0() {

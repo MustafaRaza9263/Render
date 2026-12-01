@@ -128,6 +128,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.classList.contains('open')) closeSheet();
 });
 
+document.querySelector('#btn-walk')?.addEventListener('click', () => {
+  if (isMobile()) closeSheet();
+});
+
 views?.querySelectorAll('button').forEach((b) => {
   b.addEventListener('click', () => {
     if (!isMobile()) return;
