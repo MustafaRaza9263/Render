@@ -4,7 +4,7 @@ import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
 import { PASSAGE, APRON } from './raster.js';
-import { cellVal, passageInfo, passageS, standAt } from './collide.js';
+import { cellVal, passageInfo, passageS, standAt, stairLevel } from './collide.js';
 
 // Lazy loading, residency and drawing of tower interiors for Walk mode.
 // A tower loads when the walker comes within LOAD_DIST of its plan hull, builds on idle time,
@@ -55,6 +55,8 @@ export class InteriorManager {
     this.since = CHECK_S;
     this.cutId = null;
     this.in = null;   // TowerInterior the walker is inside (ground lobby, street passage or an upper level), or null on the street
+    this.stairK = -1; // lower level index of the flight the walker is on, -1 off the stairs
+    this.stairs = false;
   }
 
   /** Start (or join) loading and building one tower. Resolves to its TowerInterior. */
@@ -152,6 +154,11 @@ export class InteriorManager {
       if (this.step(pos, pos.x, pos.z + sz, ground)) continue;
       break;
     }
+    if (this.in) {
+      const q = webToLocal(this.in.data.frame, pos.x, pos.z);
+      this.stairK = stairLevel(this.in, q.u, q.v, pos.h);
+    } else this.stairK = -1;
+    this.stairs = this.stairK >= 0;
     return blocked;
   }
 
@@ -194,14 +201,19 @@ export class InteriorManager {
   label(pos) {
     const ti = this.in;
     if (!ti) return '';
-    const n = ti.data.levels[ti.levelIndexAt(pos.h)].n;
+    const L = ti.data.levels;
+    if (this.stairK >= 0 && this.stairK + 1 < L.length) {
+      const nm = (n) => (n === 'R' ? 'Roof' : String(n));
+      return `Stairs · ${nm(L[this.stairK].n)}–${nm(L[this.stairK + 1].n)} · ${ti.name}`;
+    }
+    const n = L[ti.levelIndexAt(pos.h)].n;
     const f = n === 'G' ? 'Ground' : n === 'R' ? 'Roof' : n === 20 ? 'Floor 20 · Connect' : `Floor ${n}`;
     return `${f} · ${ti.name}`;
   }
 
   setVisible(on) {
     this.root.visible = on;
-    if (!on) { CUT.uCutN.value = 0; this.cutId = null; this.in = null; }
+    if (!on) { CUT.uCutN.value = 0; this.cutId = null; this.in = null; this.stairK = -1; this.stairs = false; }
     this.host.requestRender();
   }
 }

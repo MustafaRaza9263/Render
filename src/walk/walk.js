@@ -27,6 +27,8 @@ const HINT_MS = 5000;
 const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
 const BOB_AMP = 0.028; // m at walking pace
+const STAIR_SPEED_K = 0.6;  // horizontal speed on a flight of stairs
+const STAIR_BOB_K = 1.3;    // head bob on a flight of stairs
 const BOB_STRIDE = 0.75; // m per step
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
@@ -416,7 +418,8 @@ export class WalkMode {
     const speed = Math.hypot(this.vx, this.vz);
     if (this.settings.bob && speed > 0.2) {
       this.bobPhase += (2 * Math.PI * Math.min(speed / BOB_STRIDE, 2.6) / 2) * dt;
-      this.bobAmp += (BOB_AMP * Math.min(1.5, speed / WALK_SPEED) - this.bobAmp) * (1 - Math.exp(-6 * dt));
+      const k = this.interior && this.interior.stairs ? STAIR_BOB_K : 1;
+      this.bobAmp += (BOB_AMP * k * Math.min(1.5, speed / (WALK_SPEED * (k > 1 ? STAIR_SPEED_K : 1))) - this.bobAmp) * (1 - Math.exp(-6 * dt));
     } else {
       this.bobAmp *= Math.exp(-8 * dt);
       if (this.bobAmp < 0.001) this.bobAmp = 0;
@@ -436,7 +439,8 @@ export class WalkMode {
 
   stepMove(dt) {
     const inp = this.readInput();
-    const speed = (inp.sprint ? SPRINT_SPEED : WALK_SPEED) * this.settings.speed;
+    const onStairs = !!(this.interior && this.interior.stairs);
+    const speed = (inp.sprint ? SPRINT_SPEED : WALK_SPEED) * this.settings.speed * (onStairs ? STAIR_SPEED_K : 1);
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
     // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw) in web XZ

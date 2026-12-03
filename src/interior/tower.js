@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { rasterPlan, cmRect } from './raster.js';
 import { buildPlan } from './build.js';
 import { interiorMaterials } from './mats.js';
+import { buildStairs } from './stairs.js';
 
 // One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
@@ -37,6 +38,8 @@ export class TowerInterior {
     this.group.position.set(data.frame.cx, 0, data.frame.cz);
     this.group.rotation.y = -THREE.MathUtils.degToRad(data.frame.a);
     this.plans = {};   // kind -> { grid, levels: [level index], meshes: [InstancedMesh] }
+    this.stairs = [];  // [{ bases: [pair base y], meshes: [InstancedMesh] }] one per stair riser layout
+    this.extra = [];   // stair meshes drawn once (bottom slabs, podium shaft walls, roof head rooms)
     this.shown = -2;
     this.ready = false;
   }
@@ -69,6 +72,30 @@ export class TowerInterior {
       this.plans[kind] = { grid, levels, meshes };
       await yieldFn();
     }
+    const sb = buildStairs(this.data);
+    for (const v of sb.variants) {
+      const meshes = [];
+      for (const key of ['stair', 'rail']) {
+        if (!v[key]) continue;
+        const mesh = new THREE.InstancedMesh(v[key], mats[key], v.bases.length);
+        mesh.name = `${this.id}_stairs_${key}`;
+        mesh.count = 0;
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+        meshes.push(mesh);
+      }
+      this.stairs.push({ bases: v.bases, meshes });
+    }
+    for (const key of ['stair', 'rail']) {
+      if (!sb.extra[key]) continue;
+      const mesh = new THREE.Mesh(sb.extra[key], mats[key]);
+      mesh.name = `${this.id}_stairs_extra_${key}`;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.extra.push(mesh);
+    }
     this.ready = true;
   }
 
@@ -97,6 +124,18 @@ export class TowerInterior {
       }
       for (const mesh of p.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
     }
+    // stair flight pairs whose base lies between the level below and the level above
+    const lo = L[Math.max(0, k - 1)].y - 0.01, hi = L[Math.min(L.length - 1, k + 1)].y + 0.01;
+    for (const s of this.stairs) {
+      let n = 0;
+      for (const b of s.bases) {
+        if (b < lo || b > hi) continue;
+        _m.makeTranslation(0, b, 0);
+        for (const mesh of s.meshes) mesh.setMatrixAt(n, _m);
+        n++;
+      }
+      for (const mesh of s.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
+    }
     return true;
   }
 
@@ -120,6 +159,10 @@ export class TowerInterior {
   dispose() {
     for (const p of Object.values(this.plans)) for (const mesh of p.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
     this.plans = {};
+    for (const s of this.stairs) for (const mesh of s.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+    for (const mesh of this.extra) mesh.geometry.dispose();
+    this.stairs = [];
+    this.extra = [];
     this.group.removeFromParent();
     this.ready = false;
   }

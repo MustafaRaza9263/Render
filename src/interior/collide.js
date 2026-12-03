@@ -1,11 +1,15 @@
 import { CELL, OPEN, PASSAGE, APRON, entryLegs, cmRect } from './raster.js';
+import { stairAt, stairHeight, inTread, DIV } from './stairs.js';
 
 // Walker collision against a tower's plan raster. Pure math, no three.js.
 // A level is walkable where its plan grid is OPEN, PASSAGE or APRON. WALL and SHAFT cells block (stairs come later).
-// Height is the level's finished floor, except in the street passage where the entrance steps set it.
+// Height is the level's finished floor, except in the street passage where the entrance steps set it, and in a stair
+// shaft where stairs.js gives the step under the walker (the nearest one within STAIR_TOL of the current height).
 
 export const RADIUS_IN = 0.25;   // body radius indoors (m); doorways are 0.76 m or wider
 const STEP_MAX = 0.5;            // largest height change accepted in one move (m)
+const STAIR_TOL = 0.2;           // body centre on a stair: one riser (~0.155 m) at a time
+const PROBE_TOL = 0.45;          // body edge probes: the ground under them may differ by this much (a kerb or 2-3 risers)
 const RISER = 0.15;              // entrance step riser (m)
 const TREAD = 0.3;               // entrance step tread (m)
 const M0 = 0.15;                 // flat landing at the street end before the first step (m)
@@ -56,21 +60,60 @@ export function passageH(info, u, v) {
   return info.hs + ((info.hl - info.hs) * k) / info.n;
 }
 
-/**
- * Floor height if a body can stand at local (u, v) on level index k, coming from height fromH; NaN otherwise.
- * ti = TowerInterior (uses ti.data and ti.plans[kind].grid).
- */
-export function standAt(ti, k, u, v, fromH) {
+/** Floor height of level index k at local (u, v) from its plan grid (street passage heights included); NaN when blocked. */
+function floorAt(ti, k, u, v) {
   const L = ti.data.levels[k];
   const p = L && L.plan ? ti.plans[L.plan] : null;
   if (!p) return NaN;
-  const g = p.grid;
-  const c = cellVal(g, u, v);
+  const c = cellVal(p.grid, u, v);
   if (!walkable(c)) return NaN;
-  for (const [px, pz] of PROBES) if (!walkable(cellVal(g, u + px * RADIUS_IN, v + pz * RADIUS_IN))) return NaN;
-  const h = c === PASSAGE || c === APRON ? passageH(passageInfo(ti.data), u, v) : L.y;
-  if (Math.abs(h - fromH) > STEP_MAX) return NaN;
+  return c === PASSAGE || c === APRON ? passageH(passageInfo(ti.data), u, v) : L.y;
+}
+
+/**
+ * Floor height if a body can stand at local (u, v), coming from height fromH on level index k; NaN otherwise.
+ * Inside a stair shaft the step under the body decides; elsewhere the plan grid of the level. Each edge probe must
+ * land on ground within PROBE_TOL of the new height, and may not cross the lane divider while on a flight, so a
+ * floor beside a flight (or the podium lobby far below) acts as a wall. ti = TowerInterior.
+ */
+export function standAt(ti, k, u, v, fromH) {
+  const d = ti.data;
+  const sp = stairAt(d, u, v, fromH);
+  let h, kk = k;
+  if (sp) {
+    if (inTread(sp) && Math.abs(sp.c - sp.si.cm) < DIV / 2) return NaN;
+    h = stairHeight(sp, fromH, STAIR_TOL);
+    if (h !== h) return NaN;
+    kk = ti.levelIndexAt(h);
+  } else {
+    h = floorAt(ti, k, u, v);
+    if (h !== h || Math.abs(h - fromH) > STEP_MAX) return NaN;
+  }
+  for (const [px, pz] of PROBES) {
+    const pu = u + px * RADIUS_IN, pv = v + pz * RADIUS_IN;
+    const pp = stairAt(d, pu, pv, h);
+    if (pp) {
+      if (inTread(pp) && Math.abs(pp.c - pp.si.cm) < DIV / 2) return NaN;
+      if (sp && pp.si === sp.si && inTread(sp) && inTread(pp) && (sp.c < sp.si.cm) !== (pp.c < pp.si.cm)) return NaN;
+      if (stairHeight(pp, h, PROBE_TOL) !== stairHeight(pp, h, PROBE_TOL)) return NaN;
+    } else {
+      const fh = floorAt(ti, kk, pu, pv);
+      if (fh !== fh || Math.abs(fh - h) > PROBE_TOL) return NaN;
+    }
+  }
   return h;
+}
+
+/** Lower level index of the flight the walker is on, or -1 when on a floor (or a stop landing). */
+export function stairLevel(ti, u, v, h) {
+  if (!stairAt(ti.data, u, v, h)) return -1;
+  const L = ti.data.levels;
+  let k = -1;
+  for (let i = 0; i < L.length; i++) {
+    if (Math.abs(L[i].y - h) < 0.03) return -1;
+    if (L[i].y <= h) k = i;
+  }
+  return k;
 }
 
 /** A standable spot near local (u, v) on level index k (spiral search, 0.25 m steps, up to 8 m): { u, v, h } or null. */
