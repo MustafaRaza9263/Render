@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""Build per-tower interior data for Walk mode (walk-shell PR).
+
+Inputs (on the box, not in the repo):
+  /workspace/cad/data/index.json, /workspace/cad/data/towers/U-Tn_<plan>.json  (DWG extraction, GLB tower-local u,v metres)
+  /workspace/seven/structure_spec.json   (GLB slab outlines in the same u,v frame)
+  repo public/models/seven/transform.json (site centre/angle per tower, web frame)
+  repo src/data/walk_grid.js              (ground walk grid, for the street entrance passage)
+  bridges_tris.json                       (decoded bridges.glb triangles, web frame)
+Outputs: public/models/seven/interior/T1..T7.json and bridges.json (integer centimetres).
+"""
+import json, math, re, base64, sys, os
+import numpy as np
+
+CAD = '/workspace/cad/data'
+REPO = sys.argv[1] if len(sys.argv) > 1 else '/workspace/walkshell/repo-src'
+OUT = sys.argv[2] if len(sys.argv) > 2 else '/workspace/walkshell/repo-files/public/models/seven/interior'
+GEN = os.path.dirname(os.path.abspath(__file__))
+os.makedirs(OUT, exist_ok=True)
+
+NAMES = {1: 'Elite', 2: 'Oasis', 3: 'Imperial', 4: 'Alpha', 5: 'Harmony', 6: 'Cove', 7: 'Nexus'}
+G_Y = 0.612            # ground floor finish (walk grid SPAWN.ground)
+TYP0 = 31.408          # floor 6 slab top (GLB slab bottom 31.255 + 0.152)
+FH = 3.048             # floor to floor
+CONN_Y = 74.080        # floor 20 (Connect) slab top
+UP0 = 78.956           # floor 21 slab top
+ROOF_Y = 124.676       # roof slab top
+SLAB = 0.152
+LOBBY_TOP = 7.30       # ground lobby ceiling (GLB podium L1 slab band starts 7.32)
+PASS_TOP = 3.66        # entrance passage ceiling
+PASS_W = 3.0
+CELL = 0.1
+
+def cm(x): return int(round(x * 100))
+
+transform = json.load(open(f'{REPO}/public/models/seven/transform.json'))['tower_ids']
+spec = {t['user_label']: t for t in json.load(open('/workspace/seven/structure_spec.json'))['towers']}
+
+def load(t, plan):
+    return json.load(open(f'{CAD}/towers/U-T{t}_{plan}.json'))
+
+# ---------- geometry helpers ----------
+def poly_area(p):
+    p = np.asarray(p); x, y = p[:, 0], p[:, 1]
+    return 0.5 * (np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+def dedupe_segments(segs, tol=0.35):
+    """DWG draws doors/windows as 2-3 parallel lines. Keep one (the middle) per cluster."""
+    out = []
+    used = [False] * len(segs)
+    for i, (a, b) in enumerate(segs):
+        if used[i]: continue
+        L = math.dist(a, b)
+        mi = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        group = [i]
+        for j in range(i + 1, len(segs)):
+            if used[j]: continue
+            c, d = segs[j]
+            if abs(math.dist(c, d) - L) > 0.08: continue
+            mj = ((c[0] + d[0]) / 2, (c[1] + d[1]) / 2)
+            if math.dist(mi, mj) < tol: group.append(j)
+        for j in group: used[j] = True
+        ms = [((segs[j][0][0] + segs[j][1][0]) / 2, (segs[j][0][1] + segs[j][1][1]) / 2) for j in group]
+        cx = sum(m[0] for m in ms) / len(ms); cy = sum(m[1] for m in ms) / len(ms)
+        k = min(group, key=lambda j: math.dist(((segs[j][0][0] + segs[j][1][0]) / 2, (segs[j][0][1] + segs[j][1][1]) / 2), (cx, cy)))
+        out.append(segs[k])
+    return out
+
+def flat(p): return [v for q in p for v in (cm(q[0]), cm(q[1]))]
+
+def in_box(p, box, pad=0.0):
+    return box[0] - pad <= p[0] <= box[2] + pad and box[1] - pad <= p[1] <= box[3] + pad
+
+# ---------- plan extraction ----------
+def extract_plan(d, keep=None, mirror_u=False):
+    """keep(pt) -> bool filters elements by their centre. Returns runtime plan dict (cm ints)."""
+    mu = (lambda p: [-p[0], p[1]]) if mirror_u else (lambda p: [p[0], p[1]])
+    k = keep or (lambda p: True)
+    walls, lines = [], []
+    for w in d['walls']:
+        if 'poly' in w:
+            p = [mu(q) for q in w['poly']]
+            if len(p) > 2 and math.dist(p[0], p[-1]) < 1e-3: p = p[:-1]
+            if len(p) < 3 or abs(poly_area(p)) < 0.01: continue
+            c = np.mean(p, axis=0)
+            if not k(c): continue
+            walls.append(flat(p))
+        else:
+            p = [mu(q) for q in w['line']]
+            closed = len(p) > 3 and math.dist(p[0], p[-1]) < 1e-3
+            if closed:
+                pp = p[:-1]
+                a = abs(poly_area(pp))
+                if a < 0.01: continue
+                bb = np.ptp(np.asarray(pp), axis=0)
+                if min(bb) > 0.8: continue   # big closed rings are hatch/outline, not walls
+                if not k(np.mean(pp, axis=0)): continue
+                walls.append(flat(pp))
+            else:
+                for a, b in zip(p[:-1], p[1:]):
+                    if math.dist(a, b) < 0.05: continue
+                    if not k(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)): continue
+                    lines.append(flat([a, b]))
+    cols = []
+    for c in d['columns']:
+        b = c['bbox']
+        if min(b[2] - b[0], b[3] - b[1]) > 0.9: continue  # C-shaped shear-wall cores come through as their bbox; the WALL polygons carry them
+        b = [-b[2], b[1], -b[0], b[3]] if mirror_u else b
+        if not k(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)): continue
+        cols.append([cm(b[0]), cm(b[1]), cm(b[2]), cm(b[3])])
+    lifts = []
+    for l in d['lifts']:
+        b = l['bbox']
+        b = [-b[2], b[1], -b[0], b[3]] if mirror_u else b
+        if not k(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)): continue
+        lifts.append([cm(b[0]), cm(b[1]), cm(b[2]), cm(b[3])])
+    doors = dedupe_segments([(mu(x['a']), mu(x['b'])) for x in d['doors']])
+    doors = [flat([a, b]) for a, b in doors if k(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) and 0.5 < math.dist(a, b) < 2.6]
+    wins = dedupe_segments([(mu(s[0]), mu(s[1])) for s in d['windows_segments']])
+    wins = [flat([a, b]) for a, b in wins if k(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) and math.dist(a, b) > 0.2]
+    rooms = []
+    for l in d['labels']:
+        n = l['name'].strip()
+        if not re.match(r'^(Bed ?Room|Master Bed|Lounge|Kitchen|Bath ?Room|Bath|W/R|Dress|Balcony|Ser\.? ?Balcony|Terrace|Dining|Drawing|Store|Powder|Foyer|Lift Lobby|Passage|Open|Prayer)', n, re.I):
+            continue
+        p = mu(l['uv'])
+        if not k(p): continue
+        rooms.append([re.sub(r'\s+', ' ', n.split("  ")[0])[:24], cm(p[0]), cm(p[1])])
+    return {'walls': walls, 'lines': lines, 'cols': cols, 'lifts': lifts, 'doors': doors, 'wins': wins, 'rooms': rooms}
+
+
+def core_rects(stairs, lifts_b):
+    """Rects (metres, as polygons) that are forced open before walls are drawn: each stair tread box
+    padded 1.8 m along travel (landings) and 0.15 m across, and the lift cluster padded 1.6 m."""
+    out = []
+    for s in stairs:
+        b = list(s['bbox']); ax = 0 if s['travel'] == 'along_u' else 1
+        b[ax] -= 1.8; b[2 + ax] += 1.8; b[1 - ax] -= 0.15; b[3 - ax] += 0.15
+        out.append(b)
+    lb = [min(b[0] for b in lifts_b) - 1.6, min(b[1] for b in lifts_b) - 1.6, max(b[2] for b in lifts_b) + 1.6, max(b[3] for b in lifts_b) + 1.6]
+    out.append(lb)
+    return out
+
+def rect_poly(b): return [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+
+# ---------- rasteriser (same algorithm the runtime uses; see PLAN.md "Collision grid") ----------
+def grid_for(bbox):
+    u0, v0 = math.floor(bbox[0] * 10) / 10 - 0.5, math.floor(bbox[1] * 10) / 10 - 0.5
+    nu = int(math.ceil((bbox[2] - u0 + 0.5) / CELL)); nv = int(math.ceil((bbox[3] - v0 + 0.5) / CELL))
+    return {'u0': u0, 'v0': v0, 'nu': nu, 'nv': nv}
+
+def fill_poly(G, A, pts, val):
+    """Even-odd scanline fill at cell centres. pts in metres."""
+    u0, v0, nu, nv = G['u0'], G['v0'], G['nu'], G['nv']
+    pts = np.asarray(pts, float)
+    vmin, vmax = pts[:, 1].min(), pts[:, 1].max()
+    j0 = max(0, int(math.floor((vmin - v0) / CELL))); j1 = min(nv - 1, int(math.ceil((vmax - v0) / CELL)))
+    n = len(pts)
+    for j in range(j0, j1 + 1):
+        y = v0 + (j + 0.5) * CELL
+        xs = []
+        for i in range(n):
+            a, b = pts[i], pts[(i + 1) % n]
+            if (a[1] <= y) != (b[1] <= y):
+                xs.append(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+        xs.sort()
+        for k in range(0, len(xs) - 1, 2):
+            i0 = max(0, int(math.ceil((xs[k] - u0) / CELL - 0.5))); i1 = min(nu - 1, int(math.floor((xs[k + 1] - u0) / CELL - 0.5)))
+            if i1 >= i0: A[j, i0:i1 + 1] = val
+
+def seg_rect(a, b, t):
+    dx, dy = b[0] - a[0], b[1] - a[1]; L = math.hypot(dx, dy) or 1
+    nx, ny = -dy / L * t / 2, dx / L * t / 2
+    return [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)]
+
+def raster_plan(plan, slab, extra_open=None):
+    """1 = blocked, 0 = open. Slab outline (metres) limits the open area."""
+    pts = np.asarray(slab)
+    G = grid_for([pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()])
+    A = np.ones((G['nv'], G['nu']), np.uint8)
+    fill_poly(G, A, slab, 0)
+    for r in (extra_open or []): fill_poly(G, A, rect_poly(r), 0)
+    m = lambda f: [(f[i] / 100, f[i + 1] / 100) for i in range(0, len(f), 2)]
+    for w in plan['walls']: fill_poly(G, A, m(w), 1)
+    for l in plan['lines']: q = m(l); fill_poly(G, A, seg_rect(q[0], q[1], 0.12), 1)
+    for w in plan['wins']: q = m(w); fill_poly(G, A, seg_rect(q[0], q[1], 0.2), 1)
+    for c in plan['cols'] + plan['lifts']:
+        b = [x / 100 for x in c]; fill_poly(G, A, [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])], 1)
+    return G, A
+
+def cell(G, u, v):
+    return int((v - G['v0']) / CELL), int((u - G['u0']) / CELL)
+
+def flood(A, seeds):
+    from collections import deque
+    R = np.zeros_like(A); q = deque()
+    for (j, i) in seeds:
+        if 0 <= j < A.shape[0] and 0 <= i < A.shape[1] and A[j, i] == 0 and not R[j, i]: R[j, i] = 1; q.append((j, i))
+    while q:
+        j, i = q.popleft()
+        for dj, di in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            a, b = j + dj, i + di
+            if 0 <= a < A.shape[0] and 0 <= b < A.shape[1] and A[a, b] == 0 and not R[a, b]: R[a, b] = 1; q.append((a, b))
+    return R
+
+# ---------- stairs ----------
+def stair_spec(s, G, A, R, lifts_c):
+    b = s['bbox']; ax = 0 if s['travel'] == 'along_u' else 1
+    L = b[2 + ax] - b[ax]; W = b[3 - ax] - b[1 - ax]
+    def free_depth(end):
+        # walk outward from the bbox end until a blocked cell row across the middle 60% of the width
+        for k in range(1, 21):
+            d = k * CELL
+            pos = (b[2 + ax] + d) if end > 0 else (b[ax] - d)
+            blocked = 0; tot = 0
+            for f in np.linspace(0.2, 0.8, 7):
+                c = b[1 - ax] + f * W
+                u, v = (pos, c) if ax == 0 else (c, pos)
+                j, i = cell(G, u, v)
+                if not (0 <= j < A.shape[0] and 0 <= i < A.shape[1]) or A[j, i]: blocked += 1
+                tot += 1
+            if blocked >= 3: return d - CELL
+        return 2.0
+    def reach(end):
+        pos = (b[2 + ax] + 0.4) if end > 0 else (b[ax] - 0.4)
+        hits = 0
+        for f in np.linspace(0.15, 0.85, 8):
+            c = b[1 - ax] + f * W
+            u, v = (pos, c) if ax == 0 else (c, pos)
+            j, i = cell(G, u, v)
+            if 0 <= j < R.shape[0] and 0 <= i < R.shape[1] and R[j, i]: hits += 1
+        return hits
+    dmin, dmax = free_depth(-1), free_depth(+1)
+    rmin, rmax = reach(-1), reach(+1)
+    # floor landing ("enter") = the end the corridor reaches; tie -> end nearer the lifts
+    if rmin != rmax: enter = -1 if rmin > rmax else +1
+    else:
+        cmid = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
+        lo = list(cmid); hi = list(cmid); lo[ax] = b[ax]; hi[ax] = b[2 + ax]
+        enter = -1 if math.dist(lo, lifts_c) < math.dist(hi, lifts_c) else +1
+    dA = dmin if enter < 0 else dmax
+    dB = dmax if enter < 0 else dmin
+    lane = W / 2
+    dA = float(np.clip(dA, 0.9, max(0.9, min(1.6, lane + 0.2))))
+    dB = float(np.clip(dB, 0.9, max(0.9, min(1.6, lane + 0.2))))
+    return {'box': [cm(x) for x in b], 'ax': ax, 'enter': enter, 'dA': cm(dA), 'dB': cm(dB),
+            'up': 0, 'debug': {'free_min': round(dmin, 2), 'free_max': round(dmax, 2), 'reach_min': rmin, 'reach_max': rmax}}
+
+def shaft_rect(st):
+    b = [x / 100 for x in st['box']]; ax = st['ax']; dA = st['dA'] / 100; dB = st['dB'] / 100
+    lo = dA if st['enter'] < 0 else dB; hi = dB if st['enter'] < 0 else dA
+    r = list(b); r[ax] -= lo; r[2 + ax] += hi
+    return r
+
+# ---------- ground grid (street) ----------
+src = open(f'{REPO}/src/data/walk_grid.js').read()
+def gnum(k): return float(re.search(k + r':\s*([-\d.]+)', src).group(1))
+gx0, gz0, gcell, gnx, gnz, ghB, ghS, ghb, gfb = [gnum(k) for k in ['x0', 'z0', 'cell', 'nx', 'nz', 'hBase', 'hStep', 'heightBytes', 'flagBytes']]
+gnx, gnz, ghb, gfb = int(gnx), int(gnz), int(ghb), int(gfb)
+gb = base64.b64decode(re.search(r"data:\s*'([^']+)'", src).group(1))
+def unrle(bs):
+    out = bytearray()
+    for i in range(0, len(bs), 2): out += bytes([bs[i + 1]]) * bs[i]
+    return np.frombuffer(bytes(out), np.uint8)
+GH = unrle(gb[:ghb]).reshape(gnz, gnx)
+GF = unrle(gb[ghb:ghb + gfb]).reshape(gnz, gnx)
+# cells the walker can actually reach from SPAWN with the city off (INSIDE flag, |dh| <= STEP_UP 0.45)
+def _reach_ground():
+    from collections import deque
+    sp = re.search(r'SPAWN = \{ x: ([-\d.]+), z: ([-\d.]+)', open(f'{REPO}/src/data/walk_data.js').read())
+    sx, sz = float(sp.group(1)), float(sp.group(2))
+    R = np.zeros(GH.shape, bool); q = deque()
+    i0 = (int((sz - gz0) / gcell), int((sx - gx0) / gcell)); R[i0] = True; q.append(i0)
+    while q:
+        j, i = q.popleft(); h = GH[j, i]
+        for dj, di in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            a, b = j + dj, i + di
+            if 0 <= a < gnz and 0 <= b < gnx and not R[a, b] and GH[a, b] != 255 and (GF[a, b] & 1) and abs(int(GH[a, b]) - int(h)) * ghS <= 0.45:
+                R[a, b] = True; q.append((a, b))
+    return R
+GR = _reach_ground()
+def ground_h(x, z):
+    ix = int((x - gx0) / gcell); iz = int((z - gz0) / gcell)
+    if ix < 0 or iz < 0 or ix >= gnx or iz >= gnz: return None
+    if not GR[iz, ix]: return None
+    q = GH[iz, ix]; return None if q == 255 else ghB + q * ghS
+
+def to_web(fr, u, v):
+    a = math.radians(fr['a'])
+    return fr['cx'] + u * math.cos(a) - v * math.sin(a), fr['cz'] + u * math.sin(a) + v * math.cos(a)
+
+def entrance(fr, lobby, avoid):
+    """Shortest straight passage (PASS_W wide) along +-u/+-v from the lobby edge to street cells at ~ground height."""
+    best = None
+    cu, cv = (lobby[0] + lobby[2]) / 2, (lobby[1] + lobby[3]) / 2
+    for ax in (0, 1):
+        for sgn in (-1, 1):
+            # slide the passage centre line across the lobby edge to find the shortest exit
+            span = (lobby[1], lobby[3]) if ax == 0 else (lobby[0], lobby[2])
+            for c in np.linspace(span[0] + PASS_W / 2, span[1] - PASS_W / 2, max(1, int((span[1] - span[0] - PASS_W) / 0.5) + 1)):
+                start = (lobby[2] if sgn > 0 else lobby[0]) if ax == 0 else (lobby[3] if sgn > 0 else lobby[1])
+                # the passage must open onto the part of the lobby the main stair reaches
+                inner = start - sgn * 0.35
+                pts_in = [((inner, c + f) if ax == 0 else (c + f, inner)) for f in (-0.9, 0, 0.9)]
+                if avoid and not all(avoid(*p) for p in pts_in): continue
+                for k in range(1, 400):
+                    d = k * 0.25
+                    pos = start + sgn * d
+                    hs = []
+                    for f in (-PASS_W / 2 + 0.3, 0, PASS_W / 2 - 0.3):
+                        u, v = (pos, c + f) if ax == 0 else (c + f, pos)
+                        x, z = to_web(fr, u, v)
+                        h = ground_h(x, z)
+                        if h is not None and abs(h - G_Y) < 0.65: hs.append(h)
+                    if len(hs) == 3:
+                        L = d + 1.0  # run 1 m into the street so the hand-over cell is solidly walkable
+                        if best is None or L < best[0]:
+                            best = (L, ax, sgn, c, start, round(float(np.median(hs)), 2))
+                        break
+                    if d > 20: break
+    if not best: return None
+    L, ax, sgn, c, start, hs = best
+    end = start + sgn * L
+    if ax == 0:
+        r = [min(start, end), c - PASS_W / 2, max(start, end), c + PASS_W / 2]
+    else:
+        r = [c - PASS_W / 2, min(start, end), c + PASS_W / 2, max(start, end)]
+    return {'rect': [cm(x) for x in r], 'ax': ax, 'dir': sgn, 'len': round(L, 2), 'hs': hs}
+
+def levels():
+    out = [{'n': 'G', 'y': G_Y, 'plan': 'gnd', 'top': LOBBY_TOP}]
+    for i in range(14): out.append({'n': 6 + i, 'y': round(TYP0 + i * FH, 3), 'plan': 'typ'})
+    out.append({'n': 20, 'y': CONN_Y, 'plan': 'conn'})
+    for i in range(15): out.append({'n': 21 + i, 'y': round(UP0 + i * FH, 3), 'plan': 'typ'})
+    out.append({'n': 'R', 'y': ROOF_Y, 'plan': None})
+    return out
+
+report = {}
+for t in range(1, 8):
+    tid = f'T{t}'
+    tr = transform[tid]
+    fr = {'cx': tr['site_center_xz'][0], 'cz': tr['site_center_xz'][1], 'a': tr['site_angle_deg']}
+    slab = spec[tid]['slab_outline_uv']['vertices_uv']
+    typ_d = load(t, 'typical_07-12'); conn_d = load(t, 'floor20_connect')
+    sb = np.asarray(slab); sbox = [sb[:, 0].min(), sb[:, 1].min(), sb[:, 0].max(), sb[:, 1].max()]
+    keep_slab = lambda p: in_box(p, sbox, 0.6)
+    typ = extract_plan(typ_d, keep_slab)
+    conn = extract_plan(conn_d, keep_slab)
+    # stairs from the typical plan
+    lifts_b = [l['bbox'] for l in typ_d['lifts']]
+    # The GLB slab outline has the GLB stair-well notches cut out of it; re-open the core so the DWG walls decide.
+    core_open = core_rects(typ_d['stairs'], lifts_b)
+    G, A = raster_plan(typ, slab, core_open)
+    lc = np.mean([[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] for b in lifts_b], axis=0)
+    ent = typ_d['door_entries_ENT']
+    # corridor seed: lift lobby fronts + ENT points (flat entrances sit on the corridor)
+    seeds = []
+    for e in ent:
+        for du in (-0.3, 0, 0.3):
+            for dv in (-0.3, 0, 0.3): seeds.append(cell(G, e[0] + du, e[1] + dv))
+    for b in lifts_b:
+        for side in ((b[0] - 0.6, (b[1] + b[3]) / 2), (b[2] + 0.6, (b[1] + b[3]) / 2), ((b[0] + b[2]) / 2, b[1] - 0.6), ((b[0] + b[2]) / 2, b[3] + 0.6)):
+            seeds.append(cell(G, *side))
+    # clear the stair tread zones first so they do not block the flood
+    A2 = A.copy()
+    for s in typ_d['stairs']:
+        b = s['bbox']; fill_poly(G, A2, [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])], 1)
+    R = flood(A2, seeds)
+    stairs = [stair_spec(s, G, A2, R, lc) for s in typ_d['stairs']]
+    # lift door face (0:-u 1:+u 2:-v 3:+v) = the side whose outside strip the corridor flood reaches most
+    def lift_face(c, plan):
+        b = [x / 100 for x in c[:4]]
+        # DWG lift doors are drawn as door lines just outside one face: prefer that face
+        cand = []
+        for dseg in plan['doors']:
+            mu_, mv_ = (dseg[0] + dseg[2]) / 200, (dseg[1] + dseg[3]) / 200
+            dd = [abs(mu_ - b[0]) if b[1] - 0.2 < mv_ < b[3] + 0.2 else 9, abs(mu_ - b[2]) if b[1] - 0.2 < mv_ < b[3] + 0.2 else 9,
+                  abs(mv_ - b[1]) if b[0] - 0.2 < mu_ < b[2] + 0.2 else 9, abs(mv_ - b[3]) if b[0] - 0.2 < mu_ < b[2] + 0.2 else 9]
+            f = int(np.argmin(dd))
+            if dd[f] < 0.6: cand.append((dd[f], f))
+        if cand: return min(cand)[1]
+        best, bf = -1, 0
+        for f in range(4):
+            hits = 0
+            for t_ in np.linspace(0.2, 0.8, 7):
+                if f < 2: u, v = (b[0] - 0.4 if f == 0 else b[2] + 0.4), b[1] + t_ * (b[3] - b[1])
+                else: u, v = b[0] + t_ * (b[2] - b[0]), (b[1] - 0.4 if f == 2 else b[3] + 0.4)
+                j, i = cell(G, u, v)
+                if 0 <= j < R.shape[0] and 0 <= i < R.shape[1] and R[j, i]: hits += 1
+            if hits > best: best, bf = hits, f
+        return bf
+    for plan in (typ, conn):
+        plan['lifts'] = [c[:4] + [lift_face(c, plan)] for c in plan['lifts']]
+    # debug/test spawn on residential floors: reachable corridor cell nearest the lifts with 0.5 m clearance
+    from scipy.ndimage import distance_transform_edt
+    clear = distance_transform_edt(A2 == 0) * CELL
+    js, is_ = np.where((R == 1) & (clear >= 0.5))
+    uu = G['u0'] + (is_ + 0.5) * CELL; vv = G['v0'] + (js + 0.5) * CELL
+    k_ = int(np.argmin(np.hypot(uu - lc[0], vv - lc[1])))
+    spawn = [cm(uu[k_]), cm(vv[k_])]
+    # main stair = nearest the lift cluster; it alone runs down to the ground lobby
+    dist = [math.dist([(st['box'][0] + st['box'][2]) / 200, (st['box'][1] + st['box'][3]) / 200], lc) for st in stairs]
+    main = int(np.argmin(dist))
+    for i, st in enumerate(stairs):
+        st['from'] = 'G' if i == main else 6
+        st['to'] = 'R'
+        st['id'] = 'main' if i == main else 'emg'
+    # ground lobby: hull of lifts + main stair shaft, padded
+    ms = shaft_rect(stairs[main])
+    allb = lifts_b + [ms]
+    lobby = [min(b[0] for b in allb) - 1.5, min(b[1] for b in allb) - 1.5, max(b[2] for b in allb) + 1.5, max(b[3] for b in allb) + 1.5]
+    if t == 4:
+        gnd_d = load(3, 'ground'); gnd = extract_plan(gnd_d, lambda p: in_box(p, lobby, -0.05), mirror_u=True)
+        gnd_src = 'U-T3 ground mirrored u->-u (Alpha ground core missing in the DWG; T4 typical = T3 typical mirrored in u)'
+    else:
+        gnd_d = load(t, 'ground'); gnd = extract_plan(gnd_d, lambda p: in_box(p, lobby, -0.05))
+        gnd_src = f'U-T{t} ground'
+    # ground lifts: use the typical lift boxes (same core all the way up)
+    gnd['lifts'] = [list(c) for c in typ['lifts']]
+    gnd['cols'] = [c for c in gnd['cols'] if in_box(((c[0] + c[2]) / 200, (c[1] + c[3]) / 200), lobby, -0.05)]
+    # ground lobby reachability: raster the ground plan inside the lobby rect, flood from the main stair's floor landing
+    lobby_poly = rect_poly(lobby)
+    Gg, Ag = raster_plan(gnd, lobby_poly, [])
+    stm = stairs[main]; bm = [x / 100 for x in stm['box']]; axm = stm['ax']
+    la = [(bm[0] + bm[2]) / 2, (bm[1] + bm[3]) / 2]
+    sh = shaft_rect(stm); fill_poly(Gg, Ag, rect_poly(sh), 1)
+    la[axm] = (sh[axm] - 0.7) if stm['enter'] < 0 else (sh[2 + axm] + 0.7)
+    seeds_g = [cell(Gg, la[0] + du, la[1] + dv) for du in (-0.6, -0.3, 0, 0.3, 0.6) for dv in (-0.6, -0.3, 0, 0.3, 0.6)]
+    Rg = flood(Ag, seeds_g)
+    def lobby_ok(u, v):
+        j, i = cell(Gg, u, v)
+        return 0 <= j < Rg.shape[0] and 0 <= i < Rg.shape[1] and bool(Rg[j, i])
+    ent_p = entrance(fr, lobby, lobby_ok)
+    if ent_p is None:
+        ent_p = entrance(fr, lobby, None)
+        if ent_p: ent_p['forced'] = True
+    if ent_p:
+        # open a doorway: drop ground walls/lines that cross the passage mouth (passage rect pushed 1.2 m into the lobby)
+        r = [x / 100 for x in ent_p['rect']]; ax_, sg_ = ent_p['ax'], ent_p['dir']
+        mouth = list(r)
+        if sg_ > 0: mouth[ax_] -= 1.2
+        else: mouth[2 + ax_] += 1.2
+        def hits(f):
+            us = f[0::2]; vs = f[1::2]
+            return not (max(us) / 100 < mouth[0] or min(us) / 100 > mouth[2] or max(vs) / 100 < mouth[1] or min(vs) / 100 > mouth[3])
+        gnd['walls'] = [w for w in gnd['walls'] if not hits(w)]
+        gnd['lines'] = [w for w in gnd['lines'] if not hits(w)]
+    lobby_cm = [cm(x) for x in lobby]
+    cuts = [
+        {'id': 'main', 'rect': [cm(x) for x in ms], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
+        {'id': 'emg', 'rect': [cm(x) for x in shaft_rect(stairs[1 - main])], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
+        {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
+    ]
+    if ent_p: cuts.append({'id': 'entry', 'rect': ent_p['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
+    data = {
+        'v': 1, 'id': tid, 'name': NAMES[t],
+        'frame': fr,
+        'note': 'Local u,v in integer cm. web x = cx + u*cos(a) - v*sin(a); web z = cz + u*sin(a) + v*cos(a); a = frame.a degrees. Group: position (cx,0,cz), rotation.y = -a (radians).',
+        'consts': {'slab': SLAB, 'lobbyTop': LOBBY_TOP, 'passTop': PASS_TOP, 'riser': 0.1524},
+        'levels': levels(),
+        'slab': flat(slab),
+        'plans': {'typ': typ, 'conn': conn, 'gnd': gnd},
+        'lobby': lobby_cm,
+        'open': [[cm(x) for x in r] for r in core_open],
+        'entry': ent_p,
+        'spawn': spawn,
+        'stairs': [{k: v for k, v in st.items() if k != 'debug'} for st in stairs],
+        'cuts': cuts,
+    }
+    s = json.dumps(data, separators=(',', ':'))
+    open(f'{OUT}/{tid}.json', 'w').write(s)
+    np.save(f'{GEN}/_gnd_{tid}.npy', np.where(Rg == 1, 2, Ag)); json.dump({'G': Gg}, open(f'{GEN}/_gnd_{tid}.json', 'w'))
+    report[tid] = {'bytes': len(s), 'gnd_src': gnd_src, 'stairs': [st['debug'] | {'enter': st['enter'], 'dA': st['dA'], 'dB': st['dB'], 'id': st['id']} for st in stairs],
+                   'entry': ent_p,
+        'spawn': spawn, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins'])}
+    np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
+    np.save(f'{GEN}/_reach_{tid}.npy', R)
+
+# ---------- bridges ----------
+br = json.load(open(f'{GEN}/bridges_tris.json'))
+pts = []
+for o in br:
+    if o['mat'] != 'concrete': continue
+    T = np.array(o['tris']).reshape(-1, 3, 3)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); Ln = np.linalg.norm(n, axis=1); ny = n[:, 1] / np.maximum(Ln, 1e-9)
+    cy = T[:, :, 1].mean(1); m = (ny > 0.98) & (cy > 74.0) & (cy < 74.2)
+    pts.append(T[m])
+D = np.concatenate(pts)
+# cluster deck triangles into strips by centroid connectivity (1.5 m)
+C = D[:, :, [0, 2]].mean(1)
+lab = -np.ones(len(C), int); k = 0
+for i in range(len(C)):
+    if lab[i] >= 0: continue
+    stack = [i]; lab[i] = k
+    while stack:
+        j = stack.pop()
+        near = np.where((lab < 0) & (np.hypot(*(C - C[j]).T) < 3.0))[0]
+        lab[near] = k; stack.extend(near.tolist())
+    k += 1
+decks = []
+for c in range(k):
+    P = D[lab == c][:, :, [0, 2]].reshape(-1, 2)
+    area = 0
+    for tri in D[lab == c]:
+        a, b, d = tri[:, [0, 2]]; area += abs((b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1])) / 2
+    if area < 50: continue
+    best = None
+    for ang in np.radians(np.arange(0, 180, 0.25)):
+        cth, sth = math.cos(ang), math.sin(ang)
+        q = P @ np.array([[cth, -sth], [sth, cth]])
+        ext = np.ptp(q, axis=0); ar = ext[0] * ext[1]
+        if best is None or ar < best[0]: best = (ar, ang, q.min(0), q.max(0))
+    ar, ang, mn, mx = best
+    cth, sth = math.cos(ang), math.sin(ang)
+    # long axis = x' if longer
+    L0, W0 = mx - mn
+    ctr = np.array([(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2]) @ np.array([[cth, sth], [-sth, cth]])
+    if L0 >= W0: axis = (cth, sth); L, Wd = L0, W0
+    else: axis = (-sth, cth); L, Wd = W0, L0
+    a = ctr - np.array(axis) * L / 2; b = ctr + np.array(axis) * L / 2
+    # which towers do the ends touch
+    def nearest(p):
+        return min(transform, key=lambda t: math.dist(p, transform[t]['site_center_xz']))
+    decks.append({'a': [round(a[0], 2), round(a[1], 2)], 'b': [round(b[0], 2), round(b[1], 2)], 'w': round(Wd, 2),
+                  'y': 74.08, 'fill': round(area / (L * Wd), 3), 'link': [nearest(a), nearest(b)]})
+uniq = []
+for dk in decks:
+    if not any(math.dist(dk['a'], u['a']) < 1 and math.dist(dk['b'], u['b']) < 1 for u in uniq): uniq.append(dk)
+decks = uniq
+bj = {'v': 1, 'note': 'Connect (floor 20) bridge decks from bridges.glb up-facing concrete at y 74.08-74.10, web frame metres. Each deck is a rectangle from a to b, width w. Walkable at y; the GLB glass rails run along both long sides.', 'decks': decks}
+open(f'{OUT}/bridges.json', 'w').write(json.dumps(bj, separators=(',', ':')))
+report['bridges'] = decks
+json.dump(report, open(f'{GEN}/report.json', 'w'), indent=1)
+print(json.dumps(report, indent=1)[:6000])
