@@ -233,6 +233,46 @@ function worldTile(mat, scale) {
   return mat;
 }
 
+/** World-space boxes where the exterior GLB materials discard fragments (Walk mode interiors).
+ *  uCutM[i] maps world space onto the box's unit cube [-1, 1]^3. Shared by every real material, so
+ *  changing the values never recompiles anything. uCutN = 0 turns it off. */
+export const CUT = {
+  MAX: 4,
+  uCutN: { value: 0 },
+  uCutM: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] },
+};
+
+function cutify(mat) {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, renderer) => {
+    if (prev) prev(sh, renderer);
+    sh.uniforms.uCutN = CUT.uCutN;
+    sh.uniforms.uCutM = CUT.uCutM;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 _cutP = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        _cutP = instanceMatrix * _cutP;
+      #endif
+      vCutW = (modelMatrix * _cutP).xyz;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+      varying vec3 vCutW;
+      uniform int uCutN;
+      uniform mat4 uCutM[${CUT.MAX}];`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      for (int i = 0; i < ${CUT.MAX}; i++) {
+        if (i >= uCutN) break;
+        vec3 cq = (uCutM[i] * vec4(vCutW, 1.0)).xyz;
+        if (abs(cq.x) < 1.0 && abs(cq.y) < 1.0 && abs(cq.z) < 1.0) discard;
+      }`);
+  };
+  const key = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
+  mat.customProgramCacheKey = () => 'cut' + key();
+  return mat;
+}
+
 /** PBR set for the semantic materials baked into the exterior GLBs.
  *  Glass reflects the scene environment (an HDRI when one is loaded). Openings are
  *  already modeled, so the procedural mullion shader is not applied. */
@@ -262,6 +302,7 @@ export function createRealMaterials(M, maps) {
   R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 2.15, emissive: '#000000' });
   R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
   R.water_pool = phys({ name: 'water_pool', color: '#2f8fb3', roughness: 0.05, metalness: 0.02, normalMap: M.water.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.45, emissive: '#1aa6d8', emissiveIntensity: 0.04, transparent: true, opacity: 0.9 });
+  for (const mat of Object.values(R)) cutify(mat);
   M.real = R;
   return R;
 }

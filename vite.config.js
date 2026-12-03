@@ -42,7 +42,7 @@ function assetPipeline() {
     closeBundle() {
       const dist = join(root, outDir);
       for (const rel of hashed.keys()) {
-        const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json';
+        const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json' || rel.startsWith('models/seven/interior/');
         if (!gzipIt) continue;
         const file = join(dist, rel);
         if (!existsSync(file)) continue;

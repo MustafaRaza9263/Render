@@ -4,6 +4,8 @@ import { attachDesktop } from './input-desktop.js';
 import { attachTouch } from './input-touch.js';
 import { createGround } from './ground.js';
 import { Minimap } from './minimap.js';
+import { InteriorManager } from '../interior/manager.js';
+import { localToWeb } from '../interior/tower.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -30,6 +32,24 @@ const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const SETTINGS_KEY = 'seven.walk.v1';
+
+/** Test entry: ?walkat=T3:14 (or T3:G, T3:20, T3:R) starts Walk mode on that level of that tower. */
+function parseWalkAt() {
+  const m = /^T([1-7]):(G|R|\d{1,2})$/i.exec(new URLSearchParams(location.search).get('walkat') || '');
+  if (!m) return null;
+  return { id: `T${m[1]}`, n: /^\d+$/.test(m[2]) ? Number(m[2]) : m[2].toUpperCase() };
+}
+
+/** Web-frame spot for a ?walkat level: the ground lobby centre, or the corridor spawn on upper levels. */
+function walkAtSpot(ti, n) {
+  const d = ti.data;
+  const level = d.levels.find((l) => String(l.n) === String(n)) || d.levels[1];
+  let u, v;
+  if (level.plan === 'gnd') { u = (d.lobby[0] + d.lobby[2]) / 200; v = (d.lobby[1] + d.lobby[3]) / 200; }
+  else { u = d.spawn[0] / 100; v = d.spawn[1] / 100; }
+  const w = localToWeb(d.frame, u, v);
+  return { x: w.x, z: w.z, h: level.y };
+}
 
 function loadSettings() {
   const out = { sens: 1, speed: 1, bob: !reducedMotion() };
@@ -73,6 +93,10 @@ export class WalkMode {
     this.bobPhase = 0;
     this.bobAmp = 0;
     this.bumped = false;
+    this.interior = null;
+    this.noclip = false;
+    this.entering = false;
+    this.walkAt = parseWalkAt();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -190,7 +214,30 @@ export class WalkMode {
   lookQuaternion(out) { this._euler.set(this.pitch, this.yaw, 0); return out.setFromEuler(this._euler); }
 
   enter() {
+    if (this.owns || this.entering) return;
+    if (!this.interior) this.interior = new InteriorManager(this.host);
+    this.interior.setVisible(true);
+    if (this.walkAt) { this.enterAt(this.walkAt); return; }
+    this.startEnter(null);
+  }
+
+  /** ?walkat entry: load that tower's interior first, then fly to the chosen level. */
+  async enterAt(at) {
+    this.entering = true;
+    let spot = null;
+    try {
+      const ti = await this.interior.ensure(at.id, 0);
+      if (ti) spot = walkAtSpot(ti, at.n);
+    } finally {
+      this.entering = false;
+    }
+    this.startEnter(spot);
+  }
+
+  /** spot = { x, z, h } to start inside a tower (collision off until the interior collider lands), or null for SPAWN. */
+  startEnter(spot) {
     if (this.owns) return;
+    this.noclip = !!spot;
     const { camera, controls } = this.host;
     controls.enableDamping = false;
     controls.update();
@@ -203,8 +250,12 @@ export class WalkMode {
     controls.enabled = false;
     if (!this.ground) this.ground = createGround(this.host.isCityOn());
     this.ground.setCity(this.host.isCityOn());
-    const h = this.ground.heightAt(SPAWN.x, SPAWN.z);
-    this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = h === h ? h : SPAWN.ground;
+    if (spot) {
+      this.pos.x = spot.x; this.pos.z = spot.z; this.pos.h = spot.h;
+    } else {
+      const h = this.ground.heightAt(SPAWN.x, SPAWN.z);
+      this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = h === h ? h : SPAWN.ground;
+    }
     this.eyeY = this.pos.h + EYE;
     this.bobAmp = 0;
     this.yaw = SPAWN.yaw; this.pitch = SPAWN.pitch;
@@ -266,6 +317,7 @@ export class WalkMode {
     if (s.autoRotate) this.host.setAutoOrbit(true);
     this.fogMix = 0;
     this.saved = null;
+    if (this.interior) this.interior.setVisible(false);
     this.hud.root.hidden = true;
     this.host.setChromeHidden(false);
     document.querySelector('#btn-walk')?.focus({ preventScroll: true });
@@ -315,14 +367,16 @@ export class WalkMode {
   /** Called by main.js every frame while `owns`. Returns true when the camera moved. */
   update(dt) {
     if (this.flight) {
+      if (this.interior) this.interior.update(this.pos, dt);
       this.stepFlight(dt);
       return true;
     }
     if (!this.active) return false;
     this.stepMove(dt);
+    const shown = this.interior ? this.interior.update(this.pos, dt) : false;
     const changed = this.applyCamera(this.stepEye(dt));
     if (changed) this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
-    return changed;
+    return changed || shown;
   }
 
   /** Smooth the eye onto ground + EYE and return the head-bob offset. */
@@ -368,6 +422,12 @@ export class WalkMode {
   }
 
   moveBy(dx, dz) {
+    if (this.noclip) {
+      this.pos.x += dx;
+      this.pos.z += dz;
+      this.bumped = false;
+      return;
+    }
     this.bumped = this.ground.move(this.pos, dx, dz);
     if (this.bumped && this.onBump) this.onBump();
   }

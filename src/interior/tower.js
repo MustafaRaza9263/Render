@@ -1,0 +1,126 @@
+import * as THREE from 'three';
+import { rasterPlan, cmRect } from './raster.js';
+import { buildPlan } from './build.js';
+import { interiorMaterials } from './mats.js';
+
+// One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
+// InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
+
+const PLANS = ['gnd', 'typ', 'conn'];
+const MAT_KEYS = ['wall', 'col', 'liftDoor', 'floor', 'ceil'];
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+export function localToWeb(fr, u, v) {
+  const a = THREE.MathUtils.degToRad(fr.a);
+  const c = Math.cos(a), s = Math.sin(a);
+  return { x: fr.cx + u * c - v * s, z: fr.cz + u * s + v * c };
+}
+
+export function webToLocal(fr, x, z) {
+  const a = THREE.MathUtils.degToRad(fr.a);
+  const c = Math.cos(a), s = Math.sin(a);
+  const dx = x - fr.cx, dz = z - fr.cz;
+  return { u: dx * c + dz * s, v: -dx * s + dz * c };
+}
+
+export class TowerInterior {
+  constructor(data) {
+    this.data = data;
+    this.id = data.id;
+    this.name = data.name;
+    this.group = new THREE.Group();
+    this.group.name = `interior_${data.id}`;
+    this.group.position.set(data.frame.cx, 0, data.frame.cz);
+    this.group.rotation.y = -THREE.MathUtils.degToRad(data.frame.a);
+    this.plans = {};   // kind -> { grid, levels: [level index], meshes: [InstancedMesh] }
+    this.shown = -2;
+    this.ready = false;
+  }
+
+  /** Build plan by plan, awaiting `yieldFn()` between plans so the frame loop keeps running. */
+  async build(yieldFn) {
+    const mats = interiorMaterials();
+    const L = this.data.levels;
+    for (const kind of PLANS) {
+      if (!this.data.plans[kind]) continue;
+      const levels = [];
+      L.forEach((l, i) => { if (l.plan === kind) levels.push(i); });
+      if (!levels.length) continue;
+      const grid = rasterPlan(this.data, kind);
+      await yieldFn();
+      const geos = buildPlan(this.data, kind, grid);
+      const meshes = [];
+      for (const key of MAT_KEYS) {
+        const g = geos[key];
+        if (!g) continue;
+        const mesh = new THREE.InstancedMesh(g, mats[key], levels.length);
+        mesh.name = `${this.id}_${kind}_${key}`;
+        mesh.count = 0;
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+        meshes.push(mesh);
+      }
+      this.plans[kind] = { grid, levels, meshes };
+      await yieldFn();
+    }
+    this.ready = true;
+  }
+
+  /** Index of the level the walker stands on (last level whose floor is at or below h + 0.6). */
+  levelIndexAt(h) {
+    const L = this.data.levels;
+    let k = 0;
+    for (let i = 0; i < L.length; i++) if (L[i].y <= h + 0.6) k = i;
+    return k;
+  }
+
+  /** Show the walker's level and the ones directly above and below. Returns true when instances changed. */
+  showAround(h) {
+    if (!this.ready) return false;
+    const k = this.levelIndexAt(h);
+    if (k === this.shown) return false;
+    this.shown = k;
+    const L = this.data.levels;
+    for (const p of Object.values(this.plans)) {
+      let n = 0;
+      for (const li of p.levels) {
+        if (Math.abs(li - k) > 1) continue;
+        _m.makeTranslation(0, L[li].y, 0);
+        for (const mesh of p.meshes) mesh.setMatrixAt(n, _m);
+        n++;
+      }
+      for (const mesh of p.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
+    }
+    return true;
+  }
+
+  /** Fill `out` (array of Matrix4) with world -> unit-cube matrices for the GLB cut boxes. Returns the count. */
+  cutMatrices(out, max) {
+    const fr = this.data.frame;
+    _q.setFromAxisAngle(Y_AXIS, -THREE.MathUtils.degToRad(fr.a));
+    let n = 0;
+    for (const c of this.data.cuts) {
+      if (n >= max) break;
+      const r = cmRect(c.rect);
+      const w = localToWeb(fr, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+      _p.set(w.x, (c.y0 + c.y1) / 2, w.z);
+      _s.set((r[2] - r[0]) / 2, (c.y1 - c.y0) / 2, (r[3] - r[1]) / 2);
+      out[n].compose(_p, _q, _s).invert();
+      n++;
+    }
+    return n;
+  }
+
+  dispose() {
+    for (const p of Object.values(this.plans)) for (const mesh of p.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+    this.plans = {};
+    this.group.removeFromParent();
+    this.ready = false;
+  }
+}
