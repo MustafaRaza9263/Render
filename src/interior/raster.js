@@ -1,11 +1,14 @@
 // Plan rasteriser for tower interiors. Pure math, no three.js.
 // Grid cells are CELL metres in tower-local (u, v). Cell (i, j) spans u0 + i*CELL .. +CELL, v0 + j*CELL .. +CELL.
-// Index = j * nu + i. Values: OPEN (walkable floor), WALL (blocked), SHAFT (stair shaft, handled by stairs.js).
+// Index = j * nu + i. Values: OPEN (walkable floor), WALL (blocked), SHAFT (stair shaft, handled by stairs.js), PASSAGE (entrance passage), APRON (street strip at its outer end).
 
 export const CELL = 0.1;
 export const OPEN = 0;
 export const WALL = 1;
 export const SHAFT = 2;
+export const PASSAGE = 3;   // entrance passage floor (ground plan only); walkable, height set by collide.js passageH
+export const APRON = 4;     // 0.5 m of street in front of the passage's outer end: walkable, not drawn; the street/interior hand-over zone
+export const APRON_LEN = 0.5;
 
 const M = 0.01; // data is integer centimetres
 
@@ -68,6 +71,20 @@ export function shaftRect(st) {
   return r;
 }
 
+/** Entrance passage legs, lobby outward: [{ rect (cm), ax, dir }]. One leg for a straight passage, two for an arcade (Cove). */
+export function entryLegs(data) {
+  const e = data.entry;
+  if (!e) return [];
+  return e.legs || [{ rect: e.rect, ax: e.ax, dir: e.dir }];
+}
+
+/** The APRON strip (metres [u0, v0, u1, v1]) just beyond the outer end of the last leg. */
+export function apronRect(leg) {
+  const m = cmRect(leg.rect);
+  if (leg.dir > 0) { m[leg.ax] = m[2 + leg.ax]; m[2 + leg.ax] += APRON_LEN; } else { m[2 + leg.ax] = m[leg.ax]; m[leg.ax] -= APRON_LEN; }
+  return m;
+}
+
 /** Stairs whose shaft cuts through levels drawn with this plan. */
 export function plansStairs(data, kind) {
   return kind === 'gnd' ? data.stairs.filter((s) => s.from === 'G') : data.stairs;
@@ -85,7 +102,12 @@ export function rasterPlan(data, kind) {
   const lobby = cmRect(data.lobby);
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
   const grow = (u, v) => { if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; };
-  if (kind === 'gnd') { grow(lobby[0], lobby[1]); grow(lobby[2], lobby[3]); } else {
+  const legs = kind === 'gnd' ? entryLegs(data) : [];
+  if (kind === 'gnd') {
+    grow(lobby[0], lobby[1]); grow(lobby[2], lobby[3]);
+    for (const l of legs) { const m = cmRect(l.rect); grow(m[0], m[1]); grow(m[2], m[3]); }
+    if (legs.length) { const m = apronRect(legs[legs.length - 1]); grow(m[0], m[1]); grow(m[2], m[3]); }
+  } else {
     for (let i = 0; i < slab.length; i += 2) grow(slab[i], slab[i + 1]);
     for (const r of data.open) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
   }
@@ -100,6 +122,13 @@ export function rasterPlan(data, kind) {
   for (const w of plan.wins) fillPoly(g, segPts(w[0] * M, w[1] * M, w[2] * M, w[3] * M, 0.2), WALL);
   for (const c of plan.cols) fillRect(g, cmRect(c), WALL);
   for (const c of plan.lifts) fillRect(g, cmRect(c), WALL);
+  if (legs.length) fillRect(g, apronRect(legs[legs.length - 1]), APRON);
+  legs.forEach((l, i) => {
+    const m = cmRect(l.rect);
+    // overlap the lobby by one cell so a rect edge falling between cell centres never leaves a wall strip at the mouth
+    if (i === 0) { if (l.dir > 0) m[l.ax] -= CELL; else m[2 + l.ax] += CELL; }
+    fillRect(g, m, PASSAGE);
+  });
   for (const st of plansStairs(data, kind)) fillRect(g, shaftRect(st), SHAFT);
   return g;
 }

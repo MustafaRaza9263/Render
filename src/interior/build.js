@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { cmPts, cmRect, greedyRects, OPEN } from './raster.js';
+import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE } from './raster.js';
+import { passageInfo, passageH } from './collide.js';
 
 // Geometry for one plan kind, in tower-local metres: x = u, z = v, y = 0 at the finished floor level.
 // Instancing (tower.js) moves a copy to each level that uses the plan.
@@ -12,7 +13,8 @@ const WIN_HEAD = 2.29;
 const FINISH = 0.012;   // floor finish above the GLB slab top, ceiling below the next slab, so they never z-fight
 const LINE_T = 0.12;    // open DWG wall lines become strips this thick
 const LOBBY_T = 0.2;
-const PASS_OPEN_H = 3.0;
+const PASS_BASE = 0.3;  // underside of the passage floor boxes (m, absolute), matches the GLB cut box
+const PASS_WALL_T = 0.2;
 
 /** Clear storey height (floor finish to the next slab soffit) for a plan kind. */
 export function planHeight(data, kind) {
@@ -101,6 +103,7 @@ function lobbyWalls(data, H, out) {
     { ax: 1, at: u0 - h, a: v0, b: v1, sgn: -1 },
     { ax: 1, at: u1 + h, a: v0, b: v1, sgn: 1 },
   ];
+  const passOpen = data.consts.passTop - data.levels[0].y;   // passage ceiling above the lobby floor
   let gap = null;
   if (data.entry) {
     const e = cmRect(data.entry.rect);
@@ -117,8 +120,66 @@ function lobbyWalls(data, H, out) {
     if (gap && gap.ax === ed.ax && gap.sgn === ed.sgn) {
       seg(ed, ed.a, gap.a, 0, H);
       seg(ed, gap.b, ed.b, 0, H);
-      seg(ed, gap.a, gap.b, Math.min(PASS_OPEN_H, H - 0.2), H);
+      seg(ed, gap.a, gap.b, Math.min(passOpen, H - 0.2), H);
     } else seg(ed, ed.a, ed.b, 0, H);
+  }
+}
+
+/**
+ * Street passage (ground plan): floor boxes (flat, with the entrance steps), side walls and a ceiling, all derived from the
+ * PASSAGE cells of the raster. The outer end stays open. Heights are relative to the lobby floor (instance y).
+ * Pushes into the wall / floor / ceil lists.
+ */
+function passageParts(data, grid, wall, floor, ceil) {
+  const info = passageInfo(data);
+  if (!info) return;
+  const { nu, nv, a, u0, v0 } = grid;
+  const y0 = data.levels[0].y;
+  const base = PASS_BASE - y0;
+  const top = data.consts.passTop - y0;
+  // floor: one box set per distinct height
+  const buckets = new Map();
+  for (let j = 0; j < nv; j++) {
+    for (let i = 0; i < nu; i++) {
+      if (a[j * nu + i] !== PASSAGE) continue;
+      const h = passageH(info, u0 + (i + 0.5) * CELL, v0 + (j + 0.5) * CELL);
+      const key = Math.round(h * 1000);
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { h, a: new Uint8Array(nu * nv) }));
+      b.a[j * nu + i] = 1;
+    }
+  }
+  for (const b of buckets.values()) {
+    const g = { u0, v0, nu, nv, a: b.a };
+    for (const r of greedyRects(g, 1)) floor.push(rectBox(r, base, b.h - y0 + FINISH));
+  }
+  const g = { u0, v0, nu, nv, a: new Uint8Array(nu * nv) };
+  for (let k = 0; k < a.length; k++) if (a[k] === PASSAGE) g.a[k] = 1;
+  const rects = greedyRects(g, 1);
+  if (rects.length) ceil.push(quads(rects, top, false));
+  // side walls: every PASSAGE cell edge that faces a WALL cell (the outer end faces APRON cells, so it stays open)
+  const at = (i, j) => (i < 0 || j < 0 || i >= nu || j >= nv ? WALL : a[j * nu + i]);
+  const T = PASS_WALL_T;
+  for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const alongN = di !== 0 ? nv : nu;
+    const acrossN = di !== 0 ? nu : nv;
+    for (let c = 0; c < acrossN; c++) {
+      let start = -1;
+      for (let r = 0; r <= alongN; r++) {
+        const i = di !== 0 ? c : r, j = di !== 0 ? r : c;
+        const edge = r < alongN && at(i, j) === PASSAGE && at(i + di, j + dj) === WALL;
+        if (edge && start < 0) start = r;
+        if (edge || start < 0) continue;
+        if (di !== 0) {
+          const u = u0 + (c + (di > 0 ? 1 : 0)) * CELL;
+          wall.push(rectBox([Math.min(u, u + di * T), v0 + start * CELL, Math.max(u, u + di * T), v0 + r * CELL], base, top));
+        } else {
+          const v = v0 + (c + (dj > 0 ? 1 : 0)) * CELL;
+          wall.push(rectBox([u0 + start * CELL, Math.min(v, v + dj * T), u0 + r * CELL, Math.max(v, v + dj * T)], base, top));
+        }
+        start = -1;
+      }
+    }
   }
 }
 
@@ -148,7 +209,9 @@ export function buildPlan(data, kind, grid) {
       wall.push(segBox(p[0], p[1], p[2], p[3], 0.16, DOOR_HEAD, H));
     }
   }
-  if (kind === 'gnd') lobbyWalls(data, H, wall);
+  const floor = [];
+  const ceil = [];
+  if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
   for (const c of plan.cols) col.push(rectBox(cmRect(c), 0, H));
   for (const c of plan.lifts) { col.push(rectBox(cmRect(c), 0, H)); doors.push(liftDoor(c, H)); }
   const rects = greedyRects(grid, OPEN);
@@ -163,7 +226,7 @@ export function buildPlan(data, kind, grid) {
     wall: merge(wall),
     col: merge(col),
     liftDoor: merge(doors),
-    floor: rects.length ? quads(rects, FINISH, true) : null,
-    ceil: rects.length ? quads(rects, H - FINISH, false) : null,
+    floor: merge(rects.length ? [quads(rects, FINISH, true), ...floor] : floor),
+    ceil: merge(rects.length ? [quads(rects, H - FINISH, false), ...ceil] : ceil),
   };
 }

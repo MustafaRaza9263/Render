@@ -6,6 +6,7 @@ import { createGround } from './ground.js';
 import { Minimap } from './minimap.js';
 import { InteriorManager } from '../interior/manager.js';
 import { localToWeb } from '../interior/tower.js';
+import { findStand } from '../interior/collide.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -40,15 +41,27 @@ function parseWalkAt() {
   return { id: `T${m[1]}`, n: /^\d+$/.test(m[2]) ? Number(m[2]) : m[2].toUpperCase() };
 }
 
-/** Web-frame spot for a ?walkat level: the ground lobby centre, or the corridor spawn on upper levels. */
+/** Web-frame spot for a ?walkat level: the nearest standable cell to the ground lobby centre, or to the corridor spawn on upper levels.
+ *  Collision is on, except on the roof (no plan yet) or with &noclip in the URL. */
 function walkAtSpot(ti, n) {
   const d = ti.data;
-  const level = d.levels.find((l) => String(l.n) === String(n)) || d.levels[1];
-  let u, v;
-  if (level.plan === 'gnd') { u = (d.lobby[0] + d.lobby[2]) / 200; v = (d.lobby[1] + d.lobby[3]) / 200; }
-  else { u = d.spawn[0] / 100; v = d.spawn[1] / 100; }
+  let k = d.levels.findIndex((l) => String(l.n) === String(n));
+  if (k < 0) k = 1;
+  const level = d.levels[k];
+  let u, v, h = level.y;
+  if (level.plan === 'gnd') {
+    // 0.8 m inside the lobby from the passage mouth (the lobby centre can be a stair shaft)
+    const e = d.entry && (d.entry.legs ? d.entry.legs[0] : d.entry);
+    if (e) {
+      const r = e.rect.map((x) => x / 100), ay = 1 - e.ax;
+      const along = (e.dir > 0 ? r[e.ax] : r[2 + e.ax]) - e.dir * 0.8, across = (r[ay] + r[2 + ay]) / 2;
+      [u, v] = e.ax === 0 ? [along, across] : [across, along];
+    } else { u = (d.lobby[0] + d.lobby[2]) / 200; v = (d.lobby[1] + d.lobby[3]) / 200; }
+  } else { u = d.spawn[0] / 100; v = d.spawn[1] / 100; }
+  const s = level.plan ? findStand(ti, k, u, v) : null;
+  if (s) { u = s.u; v = s.v; h = s.h; }
   const w = localToWeb(d.frame, u, v);
-  return { x: w.x, z: w.z, h: level.y };
+  return { x: w.x, z: w.z, h, ti, noclip: !level.plan || new URLSearchParams(location.search).has('noclip') };
 }
 
 function loadSettings() {
@@ -95,6 +108,7 @@ export class WalkMode {
     this.bumped = false;
     this.interior = null;
     this.noclip = false;
+    this.floorLabel = null;
     this.entering = false;
     this.walkAt = parseWalkAt();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -118,6 +132,7 @@ export class WalkMode {
     root.hidden = true;
     root.innerHTML = `
       <div class="wk-map" aria-hidden="true"><canvas></canvas><span class="wk-north">N</span></div>
+      <div class="wk-floor" role="status" hidden></div>
       <div class="wk-top">
         <button type="button" class="wk-btn wk-gear" aria-label="Walk settings" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
@@ -147,7 +162,7 @@ export class WalkMode {
     exit.addEventListener('click', () => this.exit());
     this.wireSettings(root);
     return {
-      root, exit, hint: root.querySelector('.wk-hint'),
+      root, exit, hint: root.querySelector('.wk-hint'), floor: root.querySelector('.wk-floor'),
       map: root.querySelector('.wk-map canvas'), gear: root.querySelector('.wk-gear'), pop: root.querySelector('.wk-pop'),
       lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
       stick: root.querySelector('.wk-stick'), knob: root.querySelector('.wk-knob'), sprint: root.querySelector('.wk-sprint'),
@@ -234,10 +249,11 @@ export class WalkMode {
     this.startEnter(spot);
   }
 
-  /** spot = { x, z, h } to start inside a tower (collision off until the interior collider lands), or null for SPAWN. */
+  /** spot = { x, z, h, ti, noclip } to start inside a tower, or null for SPAWN. */
   startEnter(spot) {
     if (this.owns) return;
-    this.noclip = !!spot;
+    this.noclip = !!(spot && spot.noclip);
+    this.interior.in = spot ? spot.ti : null;
     const { camera, controls } = this.host;
     controls.enableDamping = false;
     controls.update();
@@ -319,6 +335,8 @@ export class WalkMode {
     this.saved = null;
     if (this.interior) this.interior.setVisible(false);
     this.hud.root.hidden = true;
+    this.hud.floor.hidden = true;
+    this.floorLabel = null;
     this.host.setChromeHidden(false);
     document.querySelector('#btn-walk')?.focus({ preventScroll: true });
     this.host.requestRender();
@@ -374,9 +392,19 @@ export class WalkMode {
     if (!this.active) return false;
     this.stepMove(dt);
     const shown = this.interior ? this.interior.update(this.pos, dt) : false;
+    this.updateFloorLabel();
     const changed = this.applyCamera(this.stepEye(dt));
     if (changed) this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
     return changed || shown;
+  }
+
+  /** HUD label such as "Floor 14 · Imperial"; hidden on the street. */
+  updateFloorLabel() {
+    const text = this.interior ? this.interior.label(this.pos) : '';
+    if (text === this.floorLabel) return;
+    this.floorLabel = text;
+    this.hud.floor.textContent = text;
+    this.hud.floor.hidden = !text;
   }
 
   /** Smooth the eye onto ground + EYE and return the head-bob offset. */
@@ -428,7 +456,7 @@ export class WalkMode {
       this.bumped = false;
       return;
     }
-    this.bumped = this.ground.move(this.pos, dx, dz);
+    this.bumped = this.interior ? this.interior.move(this.pos, dx, dz, this.ground) : this.ground.move(this.pos, dx, dz);
     if (this.bumped && this.onBump) this.onBump();
   }
 

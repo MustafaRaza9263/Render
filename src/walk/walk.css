@@ -79,6 +79,17 @@
   font:700 9px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:.06em;color:#d8b86a;
   text-shadow:0 1px 2px rgba(0,0,0,.6);
 }
+.wk-floor{
+  position:absolute;z-index:3;top:calc(14px + env(safe-area-inset-top, 0px));left:50%;transform:translateX(-50%);
+  padding:8px 14px;border-radius:20px;white-space:nowrap;
+  font:600 13px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:.02em;color:#fff;
+  background:rgba(16,16,18,.62);
+  -webkit-backdrop-filter:blur(22px) saturate(1.65);
+  backdrop-filter:blur(22px) saturate(1.65);
+  box-shadow:0 12px 40px rgba(0,0,0,.34), inset 0 0 0 .5px rgba(255,255,255,.25);
+}
+.wk-floor[hidden]{display:none}
+@media (max-width:640px){.wk-floor{top:calc(14px + 112px + 8px + env(safe-area-inset-top, 0px));left:calc(14px + env(safe-area-inset-left, 0px));transform:none}}
 .wk-gear{width:40px;padding:0}
 .wk-pop{
   position:absolute;z-index:4;
