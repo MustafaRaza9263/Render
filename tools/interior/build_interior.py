@@ -327,6 +327,62 @@ def entrance(fr, lobby, avoid):
         r = [c - PASS_W / 2, min(start, end), c + PASS_W / 2, max(start, end)]
     return {'rect': [cm(x) for x in r], 'ax': ax, 'dir': sgn, 'len': round(L, 2), 'hs': hs}
 
+
+def _hulls():
+    wd = open(f'{REPO}/src/data/walk_data.js').read()
+    return {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"(T\d): \{ name: '\w+', pts: (\[\[.*?\]\]) \}", wd)}
+HULLS = _hulls()
+
+def _in_poly(p, x, z):
+    ins = False
+    for i in range(len(p)):
+        a = p[i - 1]; b = p[i]
+        if (b[1] > z) != (a[1] > z) and x < (a[0] - b[0]) * (z - b[1]) / (a[1] - b[1]) + b[0]: ins = not ins
+    return ins
+
+def entrance_legs(fr, lobby, avoid, self_id):
+    """Two-leg arcade (PASS_W wide) for a tower with no straight street exit: leg 1 leaves the lobby edge, leg 2 turns 90 deg.
+    The cheapest L whose legs stay out of the other towers' plan hulls and whose outer end reaches street cells at ~ground height."""
+    def clear(u, v):
+        x, z = to_web(fr, u, v)
+        return not any(k != self_id and _in_poly(p, x, z) for k, p in HULLS.items())
+    def rect_clear(r):
+        n = max(2, int(max(r[2] - r[0], r[3] - r[1])))
+        return all(clear(r[0] + (r[2] - r[0]) * i / n, r[1] + (r[3] - r[1]) * j / 2) for i in range(n + 1) for j in range(3))
+    cands = []
+    for ax in (0, 1):
+        for sgn in (-1, 1):
+            span = (lobby[1], lobby[3]) if ax == 0 else (lobby[0], lobby[2])
+            start = (lobby[2] if sgn > 0 else lobby[0]) if ax == 0 else (lobby[3] if sgn > 0 else lobby[1])
+            for c in np.linspace(span[0] + PASS_W / 2, span[1] - PASS_W / 2, max(1, int((span[1] - span[0] - PASS_W) / 0.5) + 1)):
+                inner = start - sgn * 0.35
+                if avoid and not all(avoid(*((inner, c + f) if ax == 0 else (c + f, inner))) for f in (-0.9, 0, 0.9)): continue
+                for L1 in np.arange(4.5, 60, 1.0):
+                    end = start + sgn * L1
+                    for s2 in (-1, 1):
+                        for k in range(18, 300):
+                            d = k * 0.25
+                            op = c + s2 * d
+                            hs = []
+                            for f in (-PASS_W / 2 + 0.3, 0, PASS_W / 2 - 0.3):
+                                a = end - sgn * PASS_W / 2 + f
+                                u, v = (a, op) if ax == 0 else (op, a)
+                                x, z = to_web(fr, u, v); h = ground_h(x, z)
+                                if h is not None and abs(h - G_Y) < 0.65: hs.append(h)
+                            if len(hs) == 3:
+                                cands.append((L1 + d + 1.0, ax, sgn, float(c), L1, s2, d + 1.0, start, end, round(float(np.median(hs)), 2)))
+                                break
+    cands.sort(key=lambda t: t[0])
+    for tot, ax, sgn, c, L1, s2, L2, start, end, hs in cands:
+        a0, a1 = sorted((start, end))
+        r1 = [a0, c - PASS_W / 2, a1, c + PASS_W / 2] if ax == 0 else [c - PASS_W / 2, a0, c + PASS_W / 2, a1]
+        b0, b1 = sorted((c, c + s2 * L2)); e0, e1 = sorted((end - sgn * PASS_W, end))
+        r2 = [e0, b0, e1, b1] if ax == 0 else [b0, e0, b1, e1]
+        if rect_clear(r1) and rect_clear(r2):
+            return {'rect': [cm(x) for x in r1], 'ax': ax, 'dir': sgn, 'len': round(tot, 2), 'hs': hs, 'arcade': True,
+                    'legs': [{'rect': [cm(x) for x in r1], 'ax': ax, 'dir': sgn}, {'rect': [cm(x) for x in r2], 'ax': 1 - ax, 'dir': s2}]}
+    return None
+
 def levels():
     out = [{'n': 'G', 'y': G_Y, 'plan': 'gnd', 'top': LOBBY_TOP}]
     for i in range(14): out.append({'n': 6 + i, 'y': round(TYP0 + i * FH, 3), 'plan': 'typ'})
@@ -434,6 +490,8 @@ for t in range(1, 8):
     if ent_p is None:
         ent_p = entrance(fr, lobby, None)
         if ent_p: ent_p['forced'] = True
+    if ent_p is None:
+        ent_p = entrance_legs(fr, lobby, lobby_ok, tid)
     if ent_p:
         # open a doorway: drop ground walls/lines that cross the passage mouth (passage rect pushed 1.2 m into the lobby)
         r = [x / 100 for x in ent_p['rect']]; ax_, sg_ = ent_p['ax'], ent_p['dir']
@@ -451,7 +509,9 @@ for t in range(1, 8):
         {'id': 'emg', 'rect': [cm(x) for x in shaft_rect(stairs[1 - main])], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
         {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
     ]
-    if ent_p: cuts.append({'id': 'entry', 'rect': ent_p['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
+    if ent_p:
+        for li, leg in enumerate(ent_p.get('legs') or [{'rect': ent_p['rect']}]):
+            cuts.append({'id': 'entry' if li == 0 else f'entry{li + 1}', 'rect': leg['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
