@@ -26,6 +26,11 @@ All plan coordinates are **integer centimetres** in the tower's local frame (u, 
 
 Shaft rect = `box` extended by `dA` at the `enter` end and `dB` at the other end along `ax`.
 
+### Flipping a stair
+- `up` (0/1) picks the lane that climbs from the floor landing. To swap lanes, change `up` on that stair in `Tn.json`; nothing else changes.
+- `enter` (−1/+1) is the end with the floor landing. To flip it, negate `enter` and swap `dA`/`dB`; the shaft rect and cut boxes stay the same. `build_interior.py` does this for the stairs listed in `STAIR_FLIP`. T5 and T7 `main` are flipped there because the inferred end was a dead-end pocket on the typical floors.
+- Riser layout per rise H (runtime, `src/interior/stairs.js`): n0 = round(H / `consts.riser`), pairs p = ceil(n0 / 20), r = round(n0 / 2p) risers per flight, riser = H / 2pr. Typical floors: 1 pair of 10 × 152.4 mm. 20→21: 2 pairs of 8 × 152.4 mm. G→6 (podium): 11 pairs of 9 × 155.5 mm.
+
 ## `bridges.json` (v = 1)
 
 `decks`: `{a: [x, z], b: [x, z], w, y, link: [Ti, Tj]}` in **web metres**: a deck rectangle from a to b, width w,

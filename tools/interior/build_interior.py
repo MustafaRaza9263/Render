@@ -29,6 +29,9 @@ SLAB = 0.152
 LOBBY_TOP = 7.30       # ground lobby ceiling (GLB podium L1 slab band starts 7.32)
 PASS_TOP = 3.66        # entrance passage ceiling
 PASS_W = 3.0
+# Stairs whose inferred floor-landing end is flipped by hand (see the connectivity note where it is applied).
+# To swap which lane climbs instead, edit `up` (0/1) of that stair in the output JSON or add it here.
+STAIR_FLIP = {'T5': ['main'], 'T7': ['main']}
 CELL = 0.1
 
 def cm(x): return int(round(x * 100))
@@ -503,6 +506,12 @@ for t in range(1, 8):
             return not (max(us) / 100 < mouth[0] or min(us) / 100 > mouth[2] or max(vs) / 100 < mouth[1] or min(vs) / 100 > mouth[3])
         gnd['walls'] = [w for w in gnd['walls'] if not hits(w)]
         gnd['lines'] = [w for w in gnd['lines'] if not hits(w)]
+    # Hand fixes after the stage-3 connectivity check: the inferred floor-landing end of these stairs was a dead-end
+    # pocket on the typical floors, so flip it (and its landing depths). Shaft rects and cut boxes stay the same.
+    for sid in STAIR_FLIP.get(tid, ()):
+        for st in stairs:
+            if st['id'] == sid:
+                st['enter'] = -st['enter']; st['dA'], st['dB'] = st['dB'], st['dA']
     lobby_cm = [cm(x) for x in lobby]
     cuts = [
         {'id': 'main', 'rect': [cm(x) for x in ms], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
