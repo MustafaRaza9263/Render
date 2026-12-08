@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fetchJson } from '../net.js';
+import { nightLevel } from './surface.js';
 import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
@@ -25,9 +26,13 @@ const RAIL = 0.35;      // bridge deck: keep this far from the glass rails along
 const DECK_IN = 1.3;    // bridge deck rect reaches this far into the towers' Connect slabs (hand-over overlap)
 const PASS_PROBE = 0.2; // street walkers keep their centre this far out of an entrance passage
 const AXIS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const LAMP_N = 4;          // PR-6 real lights near the walker
+const LAMP_N = 6;          // PR-6 real lights near the walker (PR-D: 6, shared by the hall downlights, the parking ceiling
+                           // lights and, at night, the street lamp posts / podium bollards; a constant count, no shader rebuilds)
 const LAMP_RANGE = 7;      // m
-const LAMP_I = 6;          // candela
+const LAMP_I = 6;          // candela (day; PR-D night: x1.5, warmer)
+// PR-D outdoor light kinds (walk.js setOutdoorLamps): [range m, day candela, night candela, height above the walker band]
+const OUT_KIND = [[8, 5, 7], [18, 0, 60], [6, 0, 5]];   // 0 parking ceiling panel, 1 lamp post, 2 bollard
+const LAMP_DAY = new THREE.Color('#fff0dc'), LAMP_NIGHT = new THREE.Color('#ffd7a3');
 export const TOWER_IDS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 function idle() {
@@ -74,6 +79,8 @@ export class InteriorManager {
     this.doorCuts = doorCutMatrices();
     this.ride = null;     // PR-5: lift car the walker rides (travelling), or null
     this.lampKey = '';    // PR-6: the downlights the light pool sits at (placeLamps)
+    this.outLamps = [];   // PR-D: outdoor light positions [x, y, z, kind] in web coords (walk.js setOutdoorLamps)
+    this.outAt = null;    // walker spot the outdoor pick was made at
     this.liftCar = null;  // lift car the walker stands in (any state), or null
     this.liftEvents = []; // PR-5 lift events since walk.js last took them (ding, open, close, depart)
     this.groundRef = null; // walk.js ground (createGround), for the door nudge (move() hands street exits to it)
@@ -178,9 +185,18 @@ export class InteriorManager {
     return changed;
   }
 
-  /** PR-6: move the light pool to the downlights nearest the walker (inside a tower, same level); off elsewhere. */
+  /** PR-D: outdoor light candidates [[x, y, z, kind]] (podium ceiling panels, lamp posts, bollards). */
+  setOutdoorLamps(list) { this.outLamps = list; this.outAt = null; }
+
+  /**
+   * PR-6: move the light pool to the downlights nearest the walker (inside a tower, same level). PR-D: warmer and brighter
+   * at night; outside the towers the pool goes to the nearest parking ceiling panels (always on) and, at night, the lamp
+   * posts and bollards around the walker; off elsewhere.
+   */
   placeLamps(pos) {
     const ti = this.in;
+    const n = nightLevel();
+    const nk = Math.round(n * 20);
     let pick = [];
     if (ti && ti.ready) {
       const k = ti.levelIndexAt(pos.h), lv = ti.data.levels[k];
@@ -188,21 +204,52 @@ export class InteriorManager {
       if (p && p.lamps.length) {
         const q = webToLocal(ti.data.frame, pos.x, pos.z);
         pick = p.lamps.map((l) => [l, (l[0] - q.u) ** 2 + (l[1] - q.v) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, LAMP_N).map((x) => x[0]);
-        const key = `${ti.id}:${k}:${pick.map((l) => l.join()).join('|')}`;
+        const key = `${ti.id}:${k}:${nk}:${pick.map((l) => l.join()).join('|')}`;
         if (key === this.lampKey) return false;
         this.lampKey = key;
+        this.outAt = null;
         const fr = ti.data.frame, a = THREE.MathUtils.degToRad(fr.a), c = Math.cos(a), s = Math.sin(a);
         this.lamps.forEach((L, i) => {
           const l = pick[i];
           if (!l) { L.intensity = 0; return; }
           L.position.set(fr.cx + l[0] * c - l[1] * s, lv.y + l[2], fr.cz + l[0] * s + l[1] * c);
-          L.intensity = LAMP_I;
+          L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
+          L.distance = LAMP_RANGE;
+          L.intensity = LAMP_I * (1 + 0.5 * n);
         });
         return true;
       }
     }
+    if (!ti && this.outLamps.length) {
+      // re-pick when the walker moved a metre or the night level changed
+      if (this.outAt && Math.hypot(pos.x - this.outAt[0], pos.z - this.outAt[1]) < 1 && Math.abs(pos.h - this.outAt[2]) < 0.5 && this.outAt[3] === nk) return false;
+      this.outAt = [pos.x, pos.z, pos.h, nk];
+      const best = [];
+      for (const l of this.outLamps) {
+        const kd = OUT_KIND[l[3]];
+        if ((n < 0.05 && !kd[1]) || Math.abs(l[1] - (pos.h + 2)) > (l[3] === 1 ? 7 : 3.5)) continue;
+        const d = (l[0] - pos.x) ** 2 + (l[2] - pos.z) ** 2;
+        if (d > 900) continue;
+        best.push([l, d]);
+      }
+      pick = best.sort((a, b) => a[1] - b[1]).slice(0, LAMP_N).map((x) => x[0]);
+      const key = `out:${nk}:${pick.map((l) => l.join()).join('|')}`;
+      if (key === this.lampKey) return false;
+      this.lampKey = key;
+      this.lamps.forEach((L, i) => {
+        const l = pick[i];
+        if (!l) { L.intensity = 0; return; }
+        const kd = OUT_KIND[l[3]];
+        L.position.set(l[0], l[1], l[2]);
+        L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
+        L.distance = kd[0];
+        L.intensity = kd[1] + (kd[2] - kd[1]) * n;
+      });
+      return true;
+    }
     if (this.lampKey === null) return false;
     this.lampKey = null;
+    this.outAt = null;
     for (const L of this.lamps) L.intensity = 0;
     return true;
   }

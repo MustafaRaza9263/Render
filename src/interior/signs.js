@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { useEnv, dropEnv, onNight, nightLevel } from './surface.js';
+
+// PR-D: lit EXIT signs and the backlit tower letters glow brighter at night
+const LIVE = new Set();
+const glowAt = (n) => 1.4 + 1.6 * n;
+onNight((n) => { for (const m of LIVE) m.emissiveIntensity = glowAt(n); });
 
 // PR-6 physical signs: the faces of the sign records hall.js places (flat plaques, lift lobby floor signs, stair landing
 // signs, EXIT signs, extinguisher labels, tower name panels, bridge signs). Their plates / housings are real geometry in the
@@ -207,8 +213,10 @@ export function levelSignMesh(defs, n, y, name) {
   const map = tex(cc, true), auxT = tex(ac, false), glow = tex(gc, true);
   const mat = new THREE.MeshStandardMaterial({
     name: 'in_sign', map, roughnessMap: auxT, metalnessMap: auxT, bumpMap: auxT, bumpScale: 3, roughness: 1, metalness: 1,
-    emissiveMap: glow, emissive: '#ffffff', emissiveIntensity: 1.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    emissiveMap: glow, emissive: '#ffffff', emissiveIntensity: glowAt(nightLevel()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
+  useEnv(mat, 0.9);
+  LIVE.add(mat);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = `${name}_signs`;
   mesh.position.y = y;
@@ -257,5 +265,7 @@ function disposeMesh(m) {
   m.geometry.dispose();
   const mt = m.material;
   for (const k of ['map', 'roughnessMap', 'emissiveMap']) if (mt[k]) mt[k].dispose();
+  LIVE.delete(mt);
+  dropEnv(mt);
   mt.dispose();
 }
