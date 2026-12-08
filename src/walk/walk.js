@@ -46,7 +46,7 @@ const FOV_KICK = 7;    // extra degrees of field of view at full sprint
 // PR-D: neutral ambient fill (the indoor environment probe gives the interiors their bounce light): inside the towers and
 // under the podium decks (parking: concrete under the sky probe needs more fill)
 const AMBIENT_IN = 0.3;
-const AMBIENT_POD = 0.6;
+const AMBIENT_POD = 0.32;   // PR-D: was 0.6; the near-walker ceiling battens (manager.js placeLamps kind 0) carry the decks
 const AMB_NIGHT = new THREE.Color('#ffe2c2');
 const AMB_DAY = new THREE.Color('#eef0f2'), AMB_PARK_NIGHT = new THREE.Color('#e4ebf0'); // PR-D: parking LED battens read cool
 const HINT_MS = 5000;

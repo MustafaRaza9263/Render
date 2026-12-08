@@ -31,8 +31,8 @@ const LAMP_N = 6;          // PR-6 real lights near the walker (PR-D: 6, shared 
 const LAMP_RANGE = 7;      // m
 const LAMP_I = 6;          // candela (day; PR-D night: x1.5, warmer)
 // PR-D outdoor light kinds (walk.js setOutdoorLamps): [range m, day candela, night candela, height above the walker band]
-const OUT_KIND = [[8, 5, 7], [18, 0, 60], [6, 0, 5]];   // 0 parking ceiling panel, 1 lamp post, 2 bollard
-const LAMP_DAY = new THREE.Color('#fff0dc'), LAMP_NIGHT = new THREE.Color('#ffd7a3');
+const OUT_KIND = [[10, 9, 13], [18, 0, 60], [6, 0, 5]];   // 0 parking ceiling panel, 1 lamp post, 2 bollard
+const LAMP_DAY = new THREE.Color('#fff0dc'), LAMP_NIGHT = new THREE.Color('#ffd7a3'), LAMP_PARK = new THREE.Color('#f3f6fa');
 export const TOWER_IDS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 function idle() {
@@ -241,7 +241,8 @@ export class InteriorManager {
         if (!l) { L.intensity = 0; return; }
         const kd = OUT_KIND[l[3]];
         L.position.set(l[0], l[1], l[2]);
-        L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
+        if (l[3] === 0) L.color.copy(LAMP_PARK); // parking LED battens: neutral-cool, day and night
+        else L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
         L.distance = kd[0];
         L.intensity = kd[1] + (kd[2] - kd[1]) * n;
       });
