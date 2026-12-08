@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
 import { liftSpecs, liftRect, callPanel, shaftRect, FRONT_T, FRONT_OUT, DOOR_H, SILL_D0, CAR_D0 } from './liftspec.js';
+import { buildHall, hallGrid } from './hall.js';
 
 // Geometry for one plan kind, in tower-local metres: x = u, z = v, y = 0 at the finished floor level.
 // Instancing (tower.js) moves a copy to each level that uses the plan.
@@ -306,9 +307,10 @@ function doorFrame(au, av, bu, bv, out) {
  * Build the merged geometries for one plan. `grid` comes from rasterPlan(data, kind).
  * On typ/conn, DWG pieces that the exterior GLB already draws (footprint COVERED inside the GLB solids, glbMask grown by a
  * cell) are left out, and so are wall lines / window spans that only repeat a DWG wall polygon: no double, coplanar walls.
- * Returns { wall, floor, ceil, col, liftDoor, frame } BufferGeometries (any may be null) and drawnDoors (per door line: frame drawn).
+ * Returns { wall, floor, ceil, col, liftDoor, frame } BufferGeometries (any may be null) and drawnDoors (per door line: frame drawn);
+ * with a PR-6 hall also { hallFloor | lobbyFloor, hallCeil, trim, fixture, feature, metal } geometries, lamps and sign records.
  */
-export function buildPlan(data, kind, grid) {
+export function buildPlan(data, kind, grid, decks = []) {
   const plan = data.plans[kind];
   const H = planHeight(data, kind);
   const wall = [];
@@ -323,16 +325,20 @@ export function buildPlan(data, kind, grid) {
   for (const w of plan.walls) fillPoly(dwg, cmPts(w), 1);
   const drawn = (pts, alsoDwg) => !(glb && cover(pts, glb) >= COVERED) && !(alsoDwg && cover(pts, dwg) >= COVERED);
   const seen = new Set();
+  const faces = [];   // PR-6: outlines of the drawn walls, wall line strips and columns (hall trims follow their faces)
   for (const w of plan.walls) {
     const key = w.join(',');
     if (seen.has(key)) continue;
     seen.add(key);
     const p = cmPts(w);
-    if (drawn(p, false)) wall.push(extrude(raw ? insetOnGlb(p, raw) : p, 0, H));
+    if (drawn(p, false)) { const q = raw ? insetOnGlb(p, raw) : p; wall.push(extrude(q, 0, H)); faces.push(q); }
   }
   for (const l of plan.lines) {
     const p = cmPts(l);
-    if (Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.02 && drawn(segPts(p[0], p[1], p[2], p[3], LINE_T), true)) wall.push(segBox(p[0], p[1], p[2], p[3], LINE_T, 0, H));
+    if (Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.02 && drawn(segPts(p[0], p[1], p[2], p[3], LINE_T), true)) {
+      wall.push(segBox(p[0], p[1], p[2], p[3], LINE_T, 0, H));
+      faces.push(segPts(p[0], p[1], p[2], p[3], LINE_T));
+    }
   }
   for (const w of plan.wins) {
     const p = cmPts(w);
@@ -356,9 +362,16 @@ export function buildPlan(data, kind, grid) {
   const floor = [];
   const ceil = [];
   if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
-  for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) col.push(rectBox(r, 0, H)); }
+  for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) { col.push(rectBox(r, 0, H)); faces.push(rectPts(r)); } }
   for (const sp of liftSpecs(data)) liftShell(sp, H, drawn, wall, doors);
-  const rects = greedyRects(grid, OPEN);
+  // PR-6: the common hall gets its own floor and a dropped ceiling (hall.js); the plain floor and ceiling skip its cells
+  let hall = null, hg = null;
+  if (plan.hall && plan.hall.length) {
+    hg = hallGrid(plan, grid);
+    hall = buildHall(data, kind, grid, hg, H, faces, drawnDoors, decks);
+  }
+  const rest = hg ? { ...grid, a: grid.a.map((x, k) => (hg.a[k] ? WALL : x)) } : grid;
+  const rects = greedyRects(rest, OPEN);
   const merge = (list) => {
     if (!list.length) return null;
     const g = mergeGeometries(list, false);
@@ -374,5 +387,8 @@ export function buildPlan(data, kind, grid) {
     drawnDoors,
     floor: merge(rects.length ? [quads(rects, FLOOR_FINISH, true), ...floor] : floor),
     ceil: merge(rects.length ? [quads(rects, H - CEIL_GAP, false), ...ceil] : ceil),
+    ...(hall ? hall.geos : {}),
+    lamps: hall ? hall.lamps : [],
+    signs: hall ? hall.signs : [],
   };
 }
