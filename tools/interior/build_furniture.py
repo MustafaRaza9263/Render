@@ -104,7 +104,30 @@ areas = ndimage.sum(np.ones_like(lab), lab, index=np.arange(nlab + 1)) * C * C
 entries = []
 for di, fl in P['flats']:
     dr = P['doors'][di]; entries.append((fl, (M(dr[0]) + M(dr[2])) / 2, (M(dr[1]) + M(dr[3])) / 2))
-def flat_of(u, v): return min(entries, key=lambda e: (e[1] - u) ** 2 + (e[2] - v) ** 2)[0]
+# flats: every non-wall cell connected to the inside of an entry door with only the entry doors closed (the hall is the
+# component holding the PR-6 hall rects); fallback the nearest entry door
+ent_closed = wall.copy()
+for di, fl in P['flats']:
+    dr = P['doors'][di]; ent_closed |= poly_mask(seg_poly(np.array(dr[:2]) / 100, np.array(dr[2:]) / 100, 0.2))
+flab, _ = ndimage.label(~ent_closed)
+hallk = set()
+for h in P['hall']:
+    i, j = ij((M(h[0]) + M(h[2])) / 2, (M(h[1]) + M(h[3])) / 2)
+    if 0 <= i < NU and 0 <= j < NV and flab[j, i]: hallk.add(flab[j, i])
+comp2flat = {}
+for di, fl in P['flats']:
+    dr = P['doors'][di]; a_ = np.array(dr[:2]) / 100; b_ = np.array(dr[2:]) / 100; mid = (a_ + b_) / 2; t_ = (b_ - a_) / np.hypot(*(b_ - a_)); n_ = np.array([-t_[1], t_[0]])
+    for s_ in (1, -1):
+        i, j = ij(*(mid + n_ * s_ * 0.4)); k_ = flab[j, i]
+        if k_ and k_ not in hallk: comp2flat.setdefault(k_, fl)
+def flat_of(u, v):
+    i, j = ij(u, v)
+    for dj in (0, -1, 1, -2, 2):
+        for di_ in (0, -1, 1, -2, 2):
+            if 0 <= i + di_ < NU and 0 <= j + dj < NV:
+                k_ = flab[j + dj, i + di_]
+                if k_ in comp2flat: return comp2flat[k_]
+    return min(entries, key=lambda e: (e[1] - u) ** 2 + (e[2] - v) ** 2)[0]
 
 occ = np.zeros_like(wall)
 items = []
@@ -275,9 +298,24 @@ for r in rooms:
 for it in items:
     if 'flat' not in it: it['flat'] = flat_of(it['u'] / 100, it['v'] / 100)
 from collections import Counter
+def foot(it, grow=0.0):
+    a = math.radians(it['a']); sw = abs(math.sin(a)) > 0.5
+    w = (it['d'] if sw else it['w']) / 200 + grow; dd = (it['w'] if sw else it['d']) / 200 + grow
+    cu, cv = it['u'] / 100, it['v'] / 100
+    return poly_mask([[cu - w, cv - dd], [cu + w, cv - dd], [cu + w, cv + dd], [cu - w, cv + dd]])
+wall_hits = []
+for it in items:
+    m_ = foot(it, -0.05)
+    if m_.any() and closed[m_].mean() > 0.05: wall_hits.append((it['t'], it['u'], it['v'], round(float(closed[m_].mean()), 2)))
+cross = 0
+fm = [foot(it, -0.03) for it in items]
+for x in range(len(items)):
+    for y in range(x + 1, len(items)):
+        if (fm[x] & fm[y]).any(): cross += 1
+print('verify: wall overlaps', len(wall_hits), wall_hits[:8], 'piece overlaps', cross, file=sys.stderr)
 cnt = Counter(i['t'] for i in items)
 out = dict(v=1, tower=T, plan='typ', floors=FLOORS, note='PR-7 furniture trial (tools/interior/build_furniture.py; FORMAT.md "furniture_T2.json"). Tower-local cm; a = the direction the front faces, (sin a, cos a) in (u, v).',
-           counts=dict(cnt), dwg_lines=cad_used, unplaced=[list(x) for x in unplaced], items=items)
+           counts=dict(cnt), dwg_lines=cad_used, verify=dict(wall_overlaps=len(wall_hits), piece_overlaps=cross), unplaced=[list(x) for x in unplaced], items=items)
 os.makedirs(f'{REPO}/public/models/seven/interior', exist_ok=True)
 json.dump(out, open(f'{REPO}/public/models/seven/interior/furniture_{T}.json', 'w'), separators=(',', ':'))
 print(dict(cnt), 'dwg', cad_used, 'unplaced', unplaced, file=sys.stderr)
