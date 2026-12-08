@@ -6,10 +6,10 @@ import { createGround } from './ground.js';
 import { Minimap } from './minimap.js';
 import { InteriorManager } from '../interior/manager.js';
 import { localToWeb } from '../interior/tower.js';
-import { findStand } from '../interior/collide.js';
+import { findStand, RADIUS_IN } from '../interior/collide.js';
 import { loadPodium, buildPodiumLights } from './podium.js';
 import { Footsteps } from './audio.js';
-import { HEAD } from './ground.js';
+import { HEAD, RADIUS, RADIUS_CROUCH } from './ground.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -20,7 +20,9 @@ const EYE_CROUCH = 1.05;
 const FLIGHT_S = 2.6;
 const CRUISE_Y = 260;
 const WALK_FOV = 70;
-const WALK_NEAR = 0.2;
+const WALK_NEAR = 0.2;   // during the fly-in/out; while walking nearFor() sets it from the body radius
+const NEAR_MIN = 0.03;
+const NEAR_MARGIN = 0.12; // the near rectangle stays this far inside the collision radius (0.1 m raster cell + 2 cm)
 const WALK_FAR = 3200;
 const PITCH_MAX = THREE.MathUtils.degToRad(85);
 const ESC_GRACE_MS = 300;
@@ -48,6 +50,17 @@ const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const SETTINGS_KEY = 'seven.walk.v1';
+
+/**
+ * Near plane that keeps the whole near rectangle inside the walker's body, so the view never pokes through a wall it
+ * is pressed against: the rectangle's corner is n * sqrt(1 + tan^2(fov / 2) * (1 + aspect^2)) from the eye, and must
+ * stay NEAR_MARGIN inside the collision radius. 16:9 at the sprint FOV gives 0.068 m indoors and 0.12 m outdoors.
+ */
+export function nearFor(radius, fovDeg, aspect) {
+  const t = Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2);
+  const k = Math.sqrt(1 + t * t * (1 + aspect * aspect));
+  return THREE.MathUtils.clamp((radius - NEAR_MARGIN) / k, NEAR_MIN, WALK_NEAR);
+}
 
 /** Test entry: ?walkat=T3:14 (or T3:G, T3:20, T3:R) starts Walk mode on that level of that tower. */
 function parseWalkAt() {
@@ -505,7 +518,8 @@ export class WalkMode {
     this.updateFloorLabel();
     this.updateSurface(dt);
     const fov = this.stepFov(dt);
-    const changed = this.applyCamera(this.stepEye(dt)) || fov;
+    const near = this.stepNear();
+    const changed = this.applyCamera(this.stepEye(dt)) || fov || near;
     if (changed || shown) this.minimap.draw(this.pos.x, this.pos.z, this.yaw, this.mapLevel());
     return changed || shown;
   }
@@ -604,6 +618,19 @@ export class WalkMode {
     const sp = Math.hypot(this.vx, this.vz);
     const k = THREE.MathUtils.clamp((sp - WALK_SPEED * 1.15) / (SPRINT_SPEED - WALK_SPEED * 1.15), 0, 1);
     return WALK_FOV + (reducedMotion() ? 0 : FOV_KICK * k);
+  }
+
+  /** Near plane for the current body radius (towers and bridges, crouching, or standing outdoors) and the widest
+   *  FOV the sprint kick reaches, so it does not change while sprinting. Returns true when the projection changed. */
+  stepNear() {
+    const it = this.interior;
+    const r = it && (it.in || it.bridge) ? RADIUS_IN : this.crouch ? RADIUS_CROUCH : RADIUS;
+    const cam = this.camera;
+    const n = nearFor(r, WALK_FOV + FOV_KICK, cam.aspect);
+    if (Math.abs(cam.near - n) < 1e-4) return false;
+    cam.near = n;
+    cam.updateProjectionMatrix();
+    return true;
   }
 
   /** Sprint FOV kick. Returns true when the projection changed. */

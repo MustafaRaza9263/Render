@@ -6,7 +6,7 @@ import { stairAt, stairHeight, inTread, DIV } from './stairs.js';
 // Height is the level's finished floor, except in the street passage where the entrance steps set it, and in a stair
 // shaft where stairs.js gives the step under the walker (the nearest one within STAIR_TOL of the current height).
 
-export const RADIUS_IN = 0.25;   // body radius indoors (m); doorways are 0.76 m or wider
+export const RADIUS_IN = 0.25;   // body radius indoors (m); doorways are 0.76 m or wider. walk.js nearFor() keeps the near plane inside it
 const STEP_MAX = 0.5;            // largest height change accepted in one move (m)
 const STAIR_TOL = 0.2;           // body centre on a stair: one riser (~0.155 m) at a time
 const PROBE_TOL = 0.45;          // body edge probes: the ground under them may differ by this much (a kerb or 2-3 risers)

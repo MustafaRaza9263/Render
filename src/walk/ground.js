@@ -7,7 +7,7 @@ import { podiumLayer, podiumHasGround, podiumCell, COVERED, GRASS } from './podi
 // wherever it has a ground-level layer and everywhere above 2.5 m; the street grid decides elsewhere.
 export const STEP_UP = 0.45;   // highest kerb/step the walker climbs (m)
 export const STEP_DOWN = 1.0;  // highest drop the walker steps off (m)
-export const RADIUS = 0.35;    // body radius (m); keeps the 0.2 m near plane out of walls
+export const RADIUS = 0.35;    // body radius (m); walk.js nearFor() keeps the near plane inside it
 export const RADIUS_CROUCH = 0.25;
 export const HEAD = 1.85;      // head room needed standing (m)
 export const HEAD_CROUCH = 1.15;
