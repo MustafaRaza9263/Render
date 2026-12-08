@@ -337,6 +337,25 @@ def foot(it, grow=0.0):
     w = (it['d'] if sw else it['w']) / 200 + grow; dd = (it['w'] if sw else it['d']) / 200 + grow
     cu, cv = it['u'] / 100, it['v'] / 100
     return poly_mask([[cu - w, cv - dd], [cu + w, cv - dd], [cu + w, cv + dd], [cu - w, cv + dd]])
+# DWG lines sit where the drawing puts them; where a 0.6 m deep piece runs into a wall, thin it (back moves toward the line)
+for it in items:
+    if it.get('src') != 'dwg': continue
+    fu, fv = math.sin(math.radians(it['a'])), math.cos(math.radians(it['a']))
+    for dnew in (50, 40, 30, 25):
+        m_ = foot(it, -0.05)
+        if not m_.any() or closed[m_].mean() <= 0.03: break
+        sh = (it['d'] - dnew) / 200
+        it['u'] = round(it['u'] + fu * sh * 100); it['v'] = round(it['v'] + fv * sh * 100); it['d'] = dnew
+# two pieces never overlap: the later / non-drawn one is dropped
+drop = set()
+for x in range(len(items)):
+    for y in range(x + 1, len(items)):
+        if x in drop or y in drop: continue
+        if (foot(items[x], -0.03) & foot(items[y], -0.03)).any():
+            drop.add(y if items[x].get('src') == 'dwg' or items[y].get('src') != 'dwg' else x)
+dropped = [(items[i]['t'], items[i]['u'], items[i]['v']) for i in sorted(drop)]
+items = [it for i, it in enumerate(items) if i not in drop]
+print('dropped overlapping', dropped, file=sys.stderr)
 wall_hits = []
 for it in items:
     m_ = foot(it, -0.05)
