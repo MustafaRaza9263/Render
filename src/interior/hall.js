@@ -563,11 +563,11 @@ export function buildHall(data, kind, grid, hall, H, drawnPolys, drawnDoors, dec
       const Dc = wallRay(S0[0], S0[1], into[0], into[1], 4);
       if (Dc > 0.6) { S = S0; D = Dc; }
     }
-    // skip the lobby name when it would hang right behind the passage-mouth sign, facing the same way (T2: the two
-    // read as one doubled sign from the passage)
+    // the lobby name is skipped only when it would be an exact stacked duplicate of the passage-mouth sign (same text,
+    // same spot within 0.3 m, facing the same way)
     if (S && sh > 0.2) {
       const hit = [S[0] + into[0] * D, S[1] + into[1] * D], ns = [-into[0], -into[1]];
-      if (Math.hypot(hit[0] - P[0], hit[1] - P[1]) < 6 && ns[0] * n[0] + ns[1] * n[1] > 0.7) S = null;
+      if (Math.hypot(hit[0] - P[0], hit[1] - P[1]) < 0.3 && ns[0] * n[0] + ns[1] * n[1] > 0.7) S = null;
     }
     if (S) {
       const hit = [S[0] + into[0] * D, S[1] + into[1] * D];
