@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { cmRect, shaftRect } from './raster.js';
+import { cmRect, shaftRect, gIndex } from './raster.js';
 
 // Dog-leg stairs: layout maths, step heights for collision, and geometry.
 // Stair space: t runs along the travel axis from the floor-landing end of the tread box (t = 0) to the mid-landing end
@@ -381,7 +381,8 @@ export function buildStairs(data) {
     if (gr) xr.push(gr);
     // shaft walls (tower-local): podium (above the ground lobby ceiling up to the floor-6 slab) and the roof head room
     const R = si.rect;
-    if (si.st.from === 'G') shaftWalls(R, data.consts.lobbyTop, L[1].y - data.consts.slab, W);
+    const gi = gIndex(data);
+    if (si.yLo <= L[gi].y + 0.01 && L[gi + 1] && L[gi + 1].y > data.consts.lobbyTop + 0.2) shaftWalls(R, data.consts.lobbyTop, L[gi + 1].y - data.consts.slab, W);
     shaftWalls(R, si.yHi, si.yHi + HEAD, W);
     const gw = W.geometry(null);
     if (gw) xs.push(gw);

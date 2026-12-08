@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
+import { CELL, LOBBY_KINDS, gIndex, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
 import { liftSpecs, liftRect, callPanel, shaftRect, FRONT_T, FRONT_OUT, DOOR_H, SILL_D0, CAR_D0 } from './liftspec.js';
 import { buildHall, hallGrid } from './hall.js';
@@ -28,9 +28,11 @@ const PASS_WALL_T = 0.2;
 /** Clear storey height (floor finish to the next slab soffit) for a plan kind. */
 export function planHeight(data, kind) {
   const L = data.levels;
-  if (kind === 'gnd') return data.consts.lobbyTop - L[0].y;
-  const i = L.findIndex((l) => l.plan === kind);
-  return L[i + 1].y - L[i].y - data.consts.slab;
+  if (kind === 'gnd') return data.consts.lobbyTop - L[gIndex(data)].y;
+  // the lowest storey of the levels drawn with this plan (PR-E: floor 5 -> 6 is lower than the parking decks)
+  let H = Infinity;
+  for (let i = 0; i + 1 < L.length; i++) if (L[i].plan === kind) H = Math.min(H, L[i + 1].y - L[i].y - data.consts.slab);
+  return H;
 }
 
 function clean(g) {
@@ -117,8 +119,11 @@ function liftShell(s, H, drawn, wall, steel) {
   box(-0.22, 0.22, F - 0.016, F, DOOR_H + 0.14, DOOR_H + 0.34, steel);
 }
 
-/** Walls round the ground lobby rect, with the entrance passage mouth left open (lintel above). */
-function lobbyWalls(data, H, out) {
+/**
+ * Walls round the lobby rect: on the ground with the entrance passage mouth left open (lintel above); PR-E: on the
+ * basements / podium floors (exits given) with the parking-deck exits left open (2.4 m, lintel above).
+ */
+function lobbyWalls(data, H, out, exits = null) {
   const [u0, v0, u1, v1] = cmRect(data.lobby);
   const t = LOBBY_T, h = t / 2;
   // edges: [fixed axis value, along-axis min, max, axis (0 = edge runs along u at fixed v)]
@@ -128,25 +133,34 @@ function lobbyWalls(data, H, out) {
     { ax: 1, at: u0 - h, a: v0, b: v1, sgn: -1 },
     { ax: 1, at: u1 + h, a: v0, b: v1, sgn: 1 },
   ];
-  const passOpen = data.consts.passTop - data.levels[0].y;   // passage ceiling above the lobby floor
-  let gap = null;
-  if (data.entry) {
+  let open = Math.min(data.consts.passTop - data.levels[gIndex(data)].y, H - 0.2);   // passage ceiling above the lobby floor
+  const gaps = [];
+  if (exits) {
+    open = Math.min(2.4, H - 0.2);
+    for (const x of exits) {
+      // exit [u0, v0, u1, v1 (cm), ax, sgn]: ax 1 = on an edge at fixed v (that edge runs along u)
+      const r = cmRect(x);
+      gaps.push(x[4] === 1 ? { ax: 0, sgn: x[5], a: r[0], b: r[2] } : { ax: 1, sgn: x[5], a: r[1], b: r[3] });
+    }
+  } else if (data.entry) {
     const e = cmRect(data.entry.rect);
     // passage along u (ax 0) meets an edge at fixed u; along v meets an edge at fixed v
-    gap = data.entry.ax === 0
+    gaps.push(data.entry.ax === 0
       ? { ax: 1, sgn: data.entry.dir, a: e[1], b: e[3] }
-      : { ax: 0, sgn: data.entry.dir, a: e[0], b: e[2] };
+      : { ax: 0, sgn: data.entry.dir, a: e[0], b: e[2] });
   }
   const seg = (ed, a, b, y0, y1) => {
     if (b - a < 0.01) return;
     out.push(ed.ax === 0 ? segBox(a, ed.at, b, ed.at, t, y0, y1) : segBox(ed.at, a, ed.at, b, t, y0, y1));
   };
   for (const ed of edges) {
-    if (gap && gap.ax === ed.ax && gap.sgn === ed.sgn) {
-      seg(ed, ed.a, gap.a, 0, H);
-      seg(ed, gap.b, ed.b, 0, H);
-      seg(ed, gap.a, gap.b, Math.min(passOpen, H - 0.2), H);
-    } else seg(ed, ed.a, ed.b, 0, H);
+    // merged gap intervals on this edge
+    const iv = gaps.filter((g) => g.ax === ed.ax && g.sgn === ed.sgn).map((g) => [Math.max(ed.a, g.a), Math.min(ed.b, g.b)]).filter((g) => g[1] > g[0]).sort((x, y) => x[0] - y[0]);
+    const m = [];
+    for (const g of iv) { const l = m[m.length - 1]; if (l && g[0] <= l[1]) l[1] = Math.max(l[1], g[1]); else m.push([...g]); }
+    let c = ed.a;
+    for (const [a, b] of m) { seg(ed, c, a, 0, H); seg(ed, a, b, open, H); c = b; }
+    seg(ed, c, ed.b, 0, H);
   }
 }
 
@@ -159,7 +173,7 @@ function passageParts(data, grid, wall, floor, ceil) {
   const info = passageInfo(data);
   if (!info) return;
   const { nu, nv, a, u0, v0 } = grid;
-  const y0 = data.levels[0].y;
+  const y0 = data.levels[gIndex(data)].y;
   const base = PASS_BASE - y0;
   const top = data.consts.passTop - y0;
   // floor: one box set per distinct height
@@ -319,7 +333,7 @@ export function buildPlan(data, kind, grid, decks = []) {
   const frame = [];
   const drawnDoors = plan.doors.map(() => false);   // PR-4: door leaves hang only in the frames drawn here
   const cover = coverTester(grid);
-  const raw = kind === 'gnd' ? null : glbMask(data, kind, grid);
+  const raw = LOBBY_KINDS.has(kind) ? null : glbMask(data, kind, grid);
   const glb = raw ? dilate(raw, 1) : null;
   const dwg = blankLike(grid);
   for (const w of plan.walls) fillPoly(dwg, cmPts(w), 1);
@@ -362,6 +376,7 @@ export function buildPlan(data, kind, grid, decks = []) {
   const floor = [];
   const ceil = [];
   if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
+  else if (LOBBY_KINDS.has(kind)) lobbyWalls(data, H, wall, plan.exits ? Object.values(plan.exits).flat() : []);
   for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) { col.push(rectBox(r, 0, H)); faces.push(rectPts(r)); } }
   for (const sp of liftSpecs(data)) liftShell(sp, H, drawn, wall, doors);
   // PR-6: the common hall gets its own floor and a dropped ceiling (hall.js); the plain floor and ceiling skip its cells

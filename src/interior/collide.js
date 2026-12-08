@@ -1,4 +1,4 @@
-import { CELL, OPEN, WALL, PASSAGE, APRON, entryLegs, cmRect } from './raster.js';
+import { CELL, OPEN, WALL, PASSAGE, APRON, entryLegs, cmRect, gIndex } from './raster.js';
 import { stairAt, stairHeight, inTread, DIV } from './stairs.js';
 
 // Walker collision against a tower's plan raster. Pure math, no three.js.
@@ -36,7 +36,7 @@ export function passageInfo(data) {
   const outer = legs[legs.length - 1];
   const r = cmRect(outer.rect);
   const hs = data.entry.hs;
-  const hl = data.levels[0].y;
+  const hl = data.levels[gIndex(data)].y;
   const dh = hl - hs;
   const n = Math.abs(dh) < 0.04 ? 0 : Math.max(1, Math.round(Math.abs(dh) / RISER));
   const legLen = r[2 + outer.ax] - r[outer.ax];
@@ -60,6 +60,14 @@ export function passageH(info, u, v) {
   return info.hs + ((info.hl - info.hs) * k) / info.n;
 }
 
+/** PR-E: local (u, v) inside a parking-deck exit strip of podium floor n. */
+export function inExit(data, n, u, v) {
+  const ex = data.plans.pod && data.plans.pod.exits && data.plans.pod.exits[String(n)];
+  if (!ex) return false;
+  const U = u * 100, V = v * 100;
+  return ex.some((r) => U > r[0] && U < r[2] && V > r[1] && V < r[3]);
+}
+
 /** Floor height of level index k at local (u, v) from its plan grid (street passage heights included); NaN when blocked. */
 function floorAt(ti, k, u, v) {
   const L = ti.data.levels[k];
@@ -67,6 +75,7 @@ function floorAt(ti, k, u, v) {
   if (!p) return NaN;
   const c = cellVal(p.grid, u, v);
   if (!walkable(c)) return c === WALL && ti.liftFloor ? ti.liftFloor(k, u, v) : NaN;   // PR-5: a lift car standing at k, its open doorway
+  if (c === APRON && L.plan === 'pod') return inExit(ti.data, L.n, u, v) ? L.y : NaN;   // PR-E: deck exits are per level
   return c === PASSAGE || c === APRON ? passageH(passageInfo(ti.data), u, v) : L.y;
 }
 
@@ -90,7 +99,8 @@ export function standAt(ti, k, u, v, fromH) {
     if (h !== h || Math.abs(h - fromH) > STEP_MAX) return NaN;
   }
   // PR-4: a door leaf that is not fully open blocks the body
-  if (ti.doorBlocks && ti.doorBlocks(kk, u, v, RADIUS_IN)) return NaN;
+  // (only on the floor itself: an intermediate stair landing of a tall storey sits in the shaft above or below the leaf)
+  if (ti.doorBlocks && Math.abs(h - d.levels[kk].y) < 0.3 && ti.doorBlocks(kk, u, v, RADIUS_IN)) return NaN;
   // PR-7: large furniture pieces (beds, sofas, tables, counters, wardrobes) on the furnished trial floors
   if (ti.furn && ti.furn.blocks(kk, u, v, RADIUS_IN)) return NaN;
   for (const [px, pz] of PROBES) {

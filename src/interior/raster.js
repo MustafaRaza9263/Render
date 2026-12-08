@@ -60,6 +60,10 @@ export function segPts(au, av, bu, bv, t) {
   return [au + nu, av + nv, bu + nu, bv + nv, bu - nu, bv - nv, au - nu, av - nv];
 }
 
+/** PR-E: plan kinds drawn inside the lobby rect (the ground lobby, the basements and the podium floors 1-5). */
+export const LOBBY_KINDS = new Set(['gnd', 'bas', 'pod']);
+/** PR-E: index of level G (the basements come first). */
+export const gIndex = (data) => (data._gi !== undefined ? data._gi : (data._gi = Math.max(0, data.levels.findIndex((l) => l.n === 'G'))));
 export const cmRect = (r) => [r[0] * M, r[1] * M, r[2] * M, r[3] * M];
 export const cmPts = (f) => f.map((x) => x * M);
 
@@ -89,7 +93,9 @@ export function apronRect(leg) {
 
 /** Stairs whose shaft cuts through levels drawn with this plan. */
 export function plansStairs(data, kind) {
-  return kind === 'gnd' ? data.stairs.filter((s) => s.from === 'G') : data.stairs;
+  // PR-E: the stairs whose run [from, to] covers a level drawn with this plan
+  const L = data.levels, idx = (n) => L.findIndex((l) => String(l.n) === String(n));
+  return data.stairs.filter((s) => { const a = idx(s.from), b = idx(s.to); return L.some((l, i) => l.plan === kind && i >= a && i <= b); });
 }
 
 /** A grid of the same size as g with an empty Uint8Array (masks and scratch rasters). */
@@ -163,8 +169,10 @@ export function rasterPlan(data, kind) {
   const grow = (u, v) => { if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; };
   const legs = kind === 'gnd' ? entryLegs(data) : [];
   const opens = plan.open ? data.open.concat(plan.open) : data.open;
-  if (kind === 'gnd') {
+  const lk = LOBBY_KINDS.has(kind);
+  if (lk) {
     grow(lobby[0], lobby[1]); grow(lobby[2], lobby[3]);
+    if (plan.exits) for (const r of Object.values(plan.exits).flat()) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
     for (const l of legs) { const m = cmRect(l.rect); grow(m[0], m[1]); grow(m[2], m[3]); }
     if (legs.length) { const m = apronRect(legs[legs.length - 1]); grow(m[0], m[1]); grow(m[2], m[3]); }
   } else {
@@ -172,7 +180,7 @@ export function rasterPlan(data, kind) {
     for (const r of opens) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
   }
   const g = makeGrid(u0, v0, u1, v1);
-  if (kind === 'gnd') fillRect(g, lobby, OPEN);
+  if (lk) fillRect(g, lobby, OPEN);
   else {
     fillPoly(g, slab, OPEN);
     for (const r of opens) fillRect(g, cmRect(r), OPEN);
@@ -184,13 +192,22 @@ export function rasterPlan(data, kind) {
   for (const w of plan.wins) fillPoly(g, segPts(w[0] * M, w[1] * M, w[2] * M, w[3] * M, 0.2), WALL);
   for (const c of plan.cols) fillRect(g, cmRect(c), WALL);
   for (const sp of liftSpecs(data)) fillRect(g, liftShaftRect(sp), WALL);   // PR-5: lift box + shaft walls (the car floor is lifts.js)
-  if (kind !== 'gnd') {
+  if (!lk) {
     // The GLB facade, perimeter columns and balcony rails block too (within FACADE_ZONE of the floor edge), except across
     // the DWG doorways. Inside that zone the DWG walls decide: the GLB partitions there do not always match the plan doors.
     const glb = glbMask(data, kind, g), door = doorMask(plan, g), zone = dilate(edge, Math.round(FACADE_ZONE / CELL));
     for (let k = 0; k < g.a.length; k++) if (glb.a[k] && zone.a[k] && !door.a[k]) g.a[k] = WALL;
   }
   if (legs.length) fillRect(g, apronRect(legs[legs.length - 1]), APRON);
+  // PR-E: the parking-deck exits of the podium floors: the strip outside the lobby rect is APRON (walkable on the levels
+  // whose exit it is, not drawn; the deck / interior hand-over zone)
+  if (plan.exits) {
+    for (const r of Object.values(plan.exits).flat()) {
+      const m = cmRect(r), ax = r[4] === 1 ? 1 : 0, sg = r[5];   // the part outside the lobby rect only
+      if (sg > 0) m[ax] = Math.max(m[ax], lobby[2 + ax]); else m[2 + ax] = Math.min(m[2 + ax], lobby[ax]);
+      if (m[2] > m[0] && m[3] > m[1]) fillRect(g, m, APRON);
+    }
+  }
   legs.forEach((l, i) => {
     const m = cmRect(l.rect);
     // overlap the lobby by one cell so a rect edge falling between cell centres never leaves a wall strip at the mouth
