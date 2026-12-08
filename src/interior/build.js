@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
+import { liftSpecs, liftRect, callPanel, shaftRect, FRONT_T, FRONT_OUT, DOOR_H, SILL_D0, CAR_D0 } from './liftspec.js';
 
 // Geometry for one plan kind, in tower-local metres: x = u, z = v, y = 0 at the finished floor level.
 // Instancing (tower.js) moves a copy to each level that uses the plan.
@@ -83,20 +84,36 @@ function quads(rects, y, up) {
   return g;
 }
 
-function liftDoor(c, H) {
-  const r = cmRect(c);
-  const face = c[4] | 0;
-  const along = face < 2 ? r[3] - r[1] : r[2] - r[0];
-  const w = Math.min(1.1, along - 0.3);
-  const h = Math.min(2.1, H - 0.1);
-  if (face < 2) {
-    const u = face === 0 ? r[0] - 0.02 : r[2] + 0.02;
-    const v = (r[1] + r[3]) / 2;
-    return rectBox([u - 0.02, v - w / 2, u + 0.02, v + w / 2], 0, h);
-  }
-  const v = face === 2 ? r[1] - 0.02 : r[3] + 0.02;
-  const u = (r[0] + r[2]) / 2;
-  return rectBox([u - w / 2, v - 0.02, u + w / 2, v + 0.02], 0, h);
+/**
+ * PR-5 lift shaft on one level: front wall (landing side) with the door opening, side and back walls (shared halves between
+ * neighbours) -> `wall`; stainless architrave and jamb linings, sill plate, call panel plate and buttons, floor indicator
+ * housing -> `steel`. The landing door leaves, cars and indicators move (lifts.js).
+ */
+function liftShell(s, H, drawn, wall, steel) {
+  const box = (w0, w1, d0, d1, y0, y1, out, test = false) => {
+    if (w1 - w0 < 0.005 || d1 - d0 < 0.005 || y1 - y0 < 0.005) return;
+    const r = liftRect(s, w0, w1, d0, d1);
+    if (test && !drawn(rectPts(r), false)) return;
+    out.push(rectBox(r, y0, y1));
+  };
+  const a = -s.W / 2 - s.sideL, b = s.W / 2 + s.sideR, o = s.ow / 2, top = H;
+  const F = -FRONT_OUT;
+  box(a, -o, F, FRONT_T, 0, top, wall, true);
+  box(o, b, F, FRONT_T, 0, top, wall, true);
+  box(-o, o, F, FRONT_T, DOOR_H, top, wall, true);
+  box(a, -s.W / 2, FRONT_T, s.D + s.back, 0, top, wall, true);
+  box(s.W / 2, b, FRONT_T, s.D + s.back, 0, top, wall, true);
+  box(a, b, s.D, s.D + s.back, 0, top, wall, true);
+  // architrave: jambs and head 70 mm on the landing face, lining the opening through the wall
+  box(-o - 0.07, -o + 0.012, F - 0.02, FRONT_T, 0.02, DOOR_H + 0.08, steel);
+  box(o - 0.012, o + 0.07, F - 0.02, FRONT_T, 0.02, DOOR_H + 0.08, steel);
+  box(-o + 0.012, o - 0.012, F - 0.02, FRONT_T, DOOR_H - 0.012, DOOR_H + 0.08, steel);
+  box(-o - 0.03, o + 0.03, SILL_D0, CAR_D0 - 0.005, 0, 0.022, steel);
+  // call panel (plate and two buttons) and the indicator housing over the door
+  const cp = callPanel(s);
+  box(cp.w - 0.05, cp.w + 0.05, F - 0.012, F, cp.y - 0.15, cp.y + 0.15, steel);
+  for (const dy of [0.05, -0.05]) box(cp.w - 0.018, cp.w + 0.018, F - 0.02, F - 0.012, cp.y + dy - 0.018, cp.y + dy + 0.018, steel);
+  box(-0.22, 0.22, F - 0.016, F, DOOR_H + 0.14, DOOR_H + 0.34, steel);
 }
 
 /** Walls round the ground lobby rect, with the entrance passage mouth left open (lintel above). */
@@ -324,8 +341,12 @@ export function buildPlan(data, kind, grid) {
     if (H > WIN_HEAD + 0.02) wall.push(segBox(p[0], p[1], p[2], p[3], 0.15, WIN_HEAD, H));
   }
   if (H > DOOR_HEAD + 0.05) {
+    // PR-5: the DWG lift door lines sit in the lift front walls (liftShell draws those openings): no lintel or frame
+    const shafts = liftSpecs(data).map(shaftRect);
+    const inShaft = (u, v) => shafts.some((r) => u > r[0] - 0.3 && u < r[2] + 0.3 && v > r[1] - 0.3 && v < r[3] + 0.3);
     plan.doors.forEach((d, di) => {
       const p = cmPts(d);
+      if (inShaft((p[0] + p[2]) / 2, (p[1] + p[3]) / 2)) return;
       if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) return;
       drawnDoors[di] = true;
       wall.push(segBox(p[0], p[1], p[2], p[3], 0.16, DOOR_HEAD, H));
@@ -336,7 +357,7 @@ export function buildPlan(data, kind, grid) {
   const ceil = [];
   if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
   for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) col.push(rectBox(r, 0, H)); }
-  for (const c of plan.lifts) { const r = cmRect(c); if (drawn(rectPts(r), false)) col.push(rectBox(r, 0, H)); doors.push(liftDoor(c, H)); }
+  for (const sp of liftSpecs(data)) liftShell(sp, H, drawn, wall, doors);
   const rects = greedyRects(grid, OPEN);
   const merge = (list) => {
     if (!list.length) return null;

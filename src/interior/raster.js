@@ -1,4 +1,5 @@
 // Plan rasteriser for tower interiors. Pure math, no three.js.
+import { liftSpecs, shaftRect as liftShaftRect } from './liftspec.js';
 // Grid cells are CELL metres in tower-local (u, v). Cell (i, j) spans u0 + i*CELL .. +CELL, v0 + j*CELL .. +CELL.
 // Index = j * nu + i. Values: OPEN (walkable floor), WALL (blocked), SHAFT (stair shaft, handled by stairs.js), PASSAGE (entrance passage), APRON (street strip at its outer end).
 
@@ -182,7 +183,7 @@ export function rasterPlan(data, kind) {
   for (const l of plan.lines) fillPoly(g, segPts(l[0] * M, l[1] * M, l[2] * M, l[3] * M, 0.12), WALL);
   for (const w of plan.wins) fillPoly(g, segPts(w[0] * M, w[1] * M, w[2] * M, w[3] * M, 0.2), WALL);
   for (const c of plan.cols) fillRect(g, cmRect(c), WALL);
-  for (const c of plan.lifts) fillRect(g, cmRect(c), WALL);
+  for (const sp of liftSpecs(data)) fillRect(g, liftShaftRect(sp), WALL);   // PR-5: lift box + shaft walls (the car floor is lifts.js)
   if (kind !== 'gnd') {
     // The GLB facade, perimeter columns and balcony rails block too (within FACADE_ZONE of the floor edge), except across
     // the DWG doorways. Inside that zone the DWG walls decide: the GLB partitions there do not always match the plan doors.
