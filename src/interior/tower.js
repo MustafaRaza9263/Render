@@ -6,12 +6,13 @@ import { interiorMaterials } from './mats.js';
 import { buildStairs } from './stairs.js';
 import { PlanDoors } from './doors.js';
 import { TowerLifts } from './lifts.js';
+import { PlanSigns } from './signs.js';
 
 // One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
 
 const PLANS = ['gnd', 'typ', 'conn'];
-const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil'];
+const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil', 'hallFloor', 'lobbyFloor', 'hallCeil', 'trim', 'fixture', 'feature', 'metal'];
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _bq = new THREE.Quaternion();
@@ -33,8 +34,9 @@ export function webToLocal(fr, x, z) {
 }
 
 export class TowerInterior {
-  constructor(data) {
+  constructor(data, decks = []) {
     this.data = data;
+    this.decks = decks;   // bridges.json decks (manager.js), for the PR-6 bridge signs
     this.id = data.id;
     this.name = data.name;
     this.group = new THREE.Group();
@@ -61,7 +63,7 @@ export class TowerInterior {
       if (!levels.length) continue;
       const grid = rasterPlan(this.data, kind);
       await yieldFn();
-      const geos = buildPlan(this.data, kind, grid);
+      const geos = buildPlan(this.data, kind, grid, this.decks);
       const meshes = [];
       for (const key of MAT_KEYS) {
         const g = geos[key];
@@ -75,7 +77,8 @@ export class TowerInterior {
         this.group.add(mesh);
         meshes.push(mesh);
       }
-      this.plans[kind] = { grid, levels, meshes };
+      // PR-6: downlight positions (real lights near the walker, manager.js) and the per-level sign faces (signs.js)
+      this.plans[kind] = { grid, levels, meshes, lamps: geos.lamps || [], signs: new PlanSigns(geos.signs || [], this.group, `${this.id}_${kind}`) };
       // a leaf only where both sides have floor (a DWG balcony slider in front of the GLB facade glazing opens onto nothing)
       const floorAt = (u, v) => { const c = cellVal(grid, u, v); return walkable(c) || c === SHAFT; };
       const side = (dr, s) => {
@@ -141,6 +144,7 @@ export class TowerInterior {
         n++;
       }
       for (const mesh of p.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
+      p.signs.show(p.levels.filter((li) => Math.abs(li - k) <= 1).map((li) => ({ li, n: L[li].n, y: L[li].y })));
     }
     // stair flight pairs whose base lies between the level below and the level above
     const lo = L[Math.max(0, k - 1)].y - 0.01, hi = L[Math.min(L.length - 1, k + 1)].y + 0.01;
@@ -244,7 +248,7 @@ export class TowerInterior {
   }
 
   dispose() {
-    for (const p of Object.values(this.plans)) for (const mesh of p.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+    for (const p of Object.values(this.plans)) { for (const mesh of p.meshes) { mesh.geometry.dispose(); mesh.dispose(); } p.signs.dispose(); }
     this.plans = {};
     for (const s of this.stairs) for (const mesh of s.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
     for (const mesh of this.extra) mesh.geometry.dispose();
