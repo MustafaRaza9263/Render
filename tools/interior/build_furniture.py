@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""PR-7: furniture for one trial floor (Oasis T2, typical plan; shown on floors 9-11) -> public/models/seven/interior/furniture_T2.json
+
+Inputs: repo public/models/seven/interior/T2.json (plan typ: walls, lines, cols, wins, doors, leaves, rooms, hall; tower-local
+cm) and the DWG segments /workspace/cad/segs.pkl (layers FURNITURE and KITCHEN COUNTER on the 7th-12th floor sheet, mapped to
+tower-local metres with data/index.json dwg_to_local plus CAD_FIT, as build_interior.py does).
+
+The DWG has no furniture blocks (no INSERTs in the tower, checked with ezdxf): FURNITURE holds only wardrobe front lines
+(1.52 m, in every W/R and Dress) and kitchen counter edge polylines; KITCHEN COUNTER two counter outlines. So:
+  - wardrobes and kitchen counters come from those DWG lines (0.6 m deep on the wall side of each line);
+  - the rest is placed by room label (Bed Room, Lounge, Kitchen, Bath, Powder, W/R, Dress): each label's room is flooded on a
+    0.1 m raster of the plan (walls, wall lines, columns, windows and door lines block), and each piece goes where its
+    footprint (plus its clearance in front) is free, its back against a wall, outside every door swing zone (the swing side
+    of a leaf: a square the door's width; the other side 0.6 m), scored per type (bed head far from the door, sofa on the
+    longest free wall, WC far from the door, ...).
+Output items: {t: type, u, v (centre, cm), a (deg: the item's front faces (sin a, cos a) in (u, v)... see FORMAT.md), w, d (cm),
+room, flat}.
+"""
+import json, math, pickle, sys, os
+import numpy as np
+from scipy import ndimage
+
+REPO = sys.argv[1] if len(sys.argv) > 1 else '/workspace/walkshell/impl/repo'
+CAD = '/workspace/cad'
+T = 'T2'
+FIT = (0.05, 0.125)   # CAD_FIT['T2'] (build_interior.py)
+FLOORS = [9, 10, 11]
+C = 0.1
+
+d = json.load(open(f'{REPO}/public/models/seven/interior/{T}.json'))
+P = d['plans']['typ']
+M = lambda x: x / 100.0
+slab = np.array(d['slab']).reshape(-1, 2) / 100.0
+u0, v0 = slab.min(0) - 1; u1, v1 = slab.max(0) + 1
+NU, NV = int((u1 - u0) / C) + 1, int((v1 - v0) / C) + 1
+def ij(u, v): return int((u - u0) / C), int((v - v0) / C)
+def cen(i, j): return u0 + (i + 0.5) * C, v0 + (j + 0.5) * C
+
+from matplotlib.path import Path
+UU, VV = np.meshgrid(u0 + (np.arange(NU) + 0.5) * C, v0 + (np.arange(NV) + 0.5) * C)
+PTS = np.stack([UU.ravel(), VV.ravel()], 1)
+def poly_mask(poly):
+    poly = np.asarray(poly); lo = poly.min(0) - C; hi = poly.max(0) + C
+    sel = (PTS[:, 0] > lo[0]) & (PTS[:, 0] < hi[0]) & (PTS[:, 1] > lo[1]) & (PTS[:, 1] < hi[1])
+    m = np.zeros(len(PTS), bool)
+    if sel.any(): m[sel] = Path(poly).contains_points(PTS[sel], radius=1e-9)
+    return m.reshape(NV, NU)
+def seg_poly(a, b, w):
+    a = np.asarray(a, float); b = np.asarray(b, float); t = b - a; L = np.hypot(*t) or 1e-6; t /= L; n = np.array([-t[1], t[0]]) * w / 2
+    a2 = a - t * w / 2; b2 = b + t * w / 2
+    return [a2 + n, b2 + n, b2 - n, a2 - n]
+
+wall = ~poly_mask(slab)
+for w in P['walls']: wall |= poly_mask(np.array(w).reshape(-1, 2) / 100.0)
+for l in P['lines']: wall |= poly_mask(seg_poly(np.array(l[:2]) / 100, np.array(l[2:]) / 100, 0.12))
+for w in P['wins']: wall |= poly_mask(seg_poly(np.array(w[:2]) / 100, np.array(w[2:]) / 100, 0.2))
+for c in P['cols']: wall |= poly_mask([[M(c[0]), M(c[1])], [M(c[2]), M(c[1])], [M(c[2]), M(c[3])], [M(c[0]), M(c[3])]])
+closed = wall.copy()
+keep = np.zeros_like(wall)
+for k, dr in enumerate(P['doors']):
+    a = np.array(dr[:2]) / 100; b = np.array(dr[2:]) / 100
+    closed |= poly_mask(seg_poly(a, b, 0.15))
+    t = b - a; L = np.hypot(*t); n = np.array([-t[1], t[0]]) / L
+    lf = P['leaves'][k] if k < len(P['leaves']) else None
+    for s in (1, -1):
+        depth = L + 0.15 if (lf is None or lf[1] == s) else 0.6
+        if lf is None: depth = 0.9
+        keep |= poly_mask([a, b, b + n * s * depth, a + n * s * depth])
+    # the jambs: 0.15 m either end
+    keep |= poly_mask(seg_poly(a, b, 0.3)) & ~closed
+
+# ---- DWG furniture lines ----
+D = pickle.load(open(f'{CAD}/segs.pkl', 'rb'))
+TW = json.load(open(f'{CAD}/data/index.json'))['towers']['U-T2']['dwg_to_local']
+c0 = np.array(TW['c0']); phi = TW['phi_rad']; off = np.array(TW['off'])
+def loc(Pp):
+    q = (Pp - c0) * 0.0254; u = q[:, 0] * math.cos(phi) + q[:, 1] * math.sin(phi); w = -q[:, 0] * math.sin(phi) + q[:, 1] * math.cos(phi)
+    return np.stack([u, -w], 1) - off + np.array(FIT)
+cad = []
+for r in D['polys']:
+    if r[0] not in ('FURNITURE', 'KITCHEN COUNTER'): continue
+    m = r[4].mean(0)
+    if not (92698 < m[0] < 99898 and 26036 < m[1] < 32744): continue
+    L = loc(r[4]); cm = L.mean(0)
+    if abs(cm[0]) > 22 or abs(cm[1]) > 26: continue
+    cad.append((r[0], L))
+
+# ---- rooms ----
+lab, nlab = ndimage.label(~closed)
+rooms = []
+for name, ru, rv in P['rooms']:
+    i, j = ij(M(ru), M(rv))
+    if not (0 <= i < NU and 0 <= j < NV): continue
+    k = lab[j, i]
+    if k == 0:
+        # label on a line: nearest open cell within 0.3 m
+        sub = lab[max(0, j - 3):j + 4, max(0, i - 3):i + 4]; nz = sub[sub > 0]
+        if not len(nz): continue
+        k = np.bincount(nz).argmax()
+    rooms.append(dict(name=name, u=M(ru), v=M(rv), k=int(k)))
+areas = ndimage.sum(np.ones_like(lab), lab, index=np.arange(nlab + 1)) * C * C
+# flats: the entry doors (flats list) -> region of the flat side; rooms get the flat of the nearest entry door (geodesic is
+# overkill here: plan distance to the door midpoint, the flats are compact)
+entries = []
+for di, fl in P['flats']:
+    dr = P['doors'][di]; entries.append((fl, (M(dr[0]) + M(dr[2])) / 2, (M(dr[1]) + M(dr[3])) / 2))
+def flat_of(u, v): return min(entries, key=lambda e: (e[1] - u) ** 2 + (e[2] - v) ** 2)[0]
+
+occ = np.zeros_like(wall)
+items = []
+unplaced = []
+def free_mask(k): return (lab == k) & ~keep & ~occ
+
+def place(k, t, w, dd, front=0.0, score=None, wall_back=True, room=None, extra=None, side_clear=0.0, near_to=None, maxd=4.0):
+    """Best spot in region k for a w x dd piece (m) with `front` m of free floor ahead and side_clear on both ends."""
+    F = free_mask(k); R = (lab == k)
+    if not F.any(): return None
+    ii = np.argwhere(R); jlo, ilo = ii.min(0); jhi, ihi = ii.max(0)
+    best = None
+    for a in (0, 90, 180, 270):
+        # local x along width, z along depth; front = +z. a: front direction (sin a, cos a) in (u, v)
+        fu, fv = math.sin(math.radians(a)), math.cos(math.radians(a))
+        ex = (w + 2 * side_clear) if a in (0, 180) else (dd + front); ey = (dd + front) if a in (0, 180) else (w + 2 * side_clear)
+        nx, ny = int(round(ex / C)), int(round(ey / C))
+        if nx < 1 or ny < 1: continue
+        S = np.pad(np.cumsum(np.cumsum(F.astype(np.int32), 0), 1), ((1, 0), (1, 0)))
+        for j in range(jlo, jhi - ny + 2):
+            for i in range(ilo, ihi - nx + 2):
+                s = S[j + ny, i + nx] - S[j, i + nx] - S[j + ny, i] + S[j, i]
+                if s < nx * ny: continue
+                # body rect (without front clearance) back edge against a wall
+                cu, cv = u0 + (i + nx / 2) * C, v0 + (j + ny / 2) * C
+                # body centre: shift back by front/2 against the front direction
+                bu, bv = cu - fu * front / 2, cv - fv * front / 2
+                if near_to is not None and math.hypot(bu - near_to[0], bv - near_to[1]) > maxd: continue
+                if wall_back:
+                    # cells just behind the back edge
+                    hu, hv = bu - fu * (dd / 2 + 0.06), bv - fv * (dd / 2 + 0.06)
+                    tu, tv = fv, -fu   # along the width
+                    n_b = 0; n_w = 0
+                    for q in np.linspace(-w / 2 + 0.05, w / 2 - 0.05, 7):
+                        pi, pj = ij(hu + tu * q, hv + tv * q)
+                        n_b += 1; n_w += bool(closed[pj, pi]) if (0 <= pi < NU and 0 <= pj < NV) else 1
+                    if n_w < n_b: continue
+                sc = score(bu, bv, a) if score else 0
+                if best is None or sc > best[0]: best = (sc, bu, bv, a, i, j, nx, ny)
+    if best is None: return None
+    sc, bu, bv, a, i, j, nx, ny = best
+    occ[j:j + ny, i:i + nx] = True
+    it = dict(t=t, u=round(bu * 100), v=round(bv * 100), a=a, w=round(w * 100), d=round(dd * 100), room=room)
+    if extra: it.update(extra)
+    items.append(it)
+    return it
+
+def doors_of(k):
+    out = []
+    R = ndimage.binary_dilation(lab == k, iterations=3)
+    for dr in P['doors']:
+        mu, mv = (M(dr[0]) + M(dr[2])) / 2, (M(dr[1]) + M(dr[3])) / 2
+        i, j = ij(mu, mv)
+        if 0 <= i < NU and 0 <= j < NV and R[j, i]: out.append((mu, mv))
+    return out
+def far_from(ds, wgt=1.0):
+    return lambda u, v, a: wgt * (min((u - x) ** 2 + (v - y) ** 2 for x, y in ds) ** 0.5 if ds else 0)
+
+# ---- 1. DWG lines: wardrobes and kitchen counters ----
+def wall_side(a, b, depth):
+    t = b - a; L = np.hypot(*t); n = np.array([-t[1], t[0]]) / L
+    sc = []
+    for s in (1, -1):
+        m = poly_mask([a, b, b + n * s * (depth + 0.15), a + n * s * (depth + 0.15)]); sc.append(closed[m].mean() if m.any() else 1)
+    # the side whose strip runs into more wall at depth + 0.15 (the piece sits between the line and that wall)
+    s = 1 if sc[0] >= sc[1] else -1
+    return n * s, L
+cad_used = 0
+for layer, L in cad:
+    segs = list(zip(L[:-1], L[1:]))
+    for a, b in segs:
+        Ls = np.hypot(*(b - a))
+        if Ls < 0.5: continue
+        ax_u = abs(b[0] - a[0]) > abs(b[1] - a[1])
+        mid = (a + b) / 2; i, j = ij(*mid)
+        # which room is this line in (sample 0.3 m both sides)
+        t = (b - a) / Ls; n = np.array([-t[1], t[0]])
+        ks = [lab[ij(*(mid + n * s * 0.3))[1], ij(*(mid + n * s * 0.3))[0]] for s in (1, -1)]
+        names = {}
+        for r in rooms: names.setdefault(r['k'], r['name'])
+        wr = any(names.get(k, '') in ('W/R', 'Dress') for k in ks)
+        kit = layer == 'KITCHEN COUNTER' or any(names.get(k, '') == 'Kitchen' for k in ks) or Ls > 1.8
+        depth = 0.6
+        nn, _ = wall_side(a, b, depth)
+        # the piece: between the line and the wall behind it; front faces -nn
+        cu, cv = mid + nn * depth / 2
+        fu, fv = -nn
+        a_deg = int(round(math.degrees(math.atan2(fu, fv)) / 90.0)) * 90 % 360
+        k = lab[ij(cu, cv)[1], ij(cu, cv)[0]]
+        # FURNITURE lines up to 1.6 m are wardrobe fronts (W/R, Dress); longer ones and KITCHEN COUNTER are counter edges
+        t_ = 'wardrobe' if (layer == 'FURNITURE' and Ls < 1.6) else 'counter'
+        room = names.get(k) or next((names.get(x) for x in ks if names.get(x)), None)
+        if t_ == 'counter' and room not in ('Kitchen', None) and layer != 'KITCHEN COUNTER': t_ = 'counter'
+        items.append(dict(t=t_, u=round(cu * 100), v=round(cv * 100), a=a_deg, w=round(Ls * 100), d=60, room=room, src='dwg'))
+        m = poly_mask([a, b, b + nn * depth, a + nn * depth]); occ |= m
+        cad_used += 1
+
+# ---- 2. by room label ----
+by_k = {}
+for r in rooms: by_k.setdefault(r['k'], r)
+beds = [r for r in by_k.values() if r['name'] == 'Bed Room']
+# master bedroom per flat: the largest
+master = {}
+for r in beds:
+    f = flat_of(r['u'], r['v']); r['flat'] = f
+    if f not in master or areas[r['k']] > areas[master[f]['k']]: master[f] = r
+seen = set()
+for r in rooms:
+    k = r['k']
+    if (k, r['name']) in seen: continue
+    seen.add((k, r['name']))
+    nm = r['name']; ds = doors_of(k); f = flat_of(r['u'], r['v']); A = areas[k]
+    near = lambda wgt: (lambda u, v, a: -wgt * math.hypot(u - r['u'], v - r['v']))
+    if A > 90 or A < 0.8: continue
+    if nm == 'Bed Room':
+        m = master.get(f) is r
+        bw = 1.8 if m else 1.5
+        # bed + two nightstands, 0.9 m clear at the foot
+        it = place(k, 'bed', bw, 2.05, front=0.7, side_clear=0.5, score=far_from(ds), room=nm, extra=dict(flat=f, master=m, ns=1), near_to=(r['u'], r['v']))
+        if not it: it = place(k, 'bed', bw, 2.05, front=0.6, score=far_from(ds), room=nm, extra=dict(flat=f, master=m))
+        if not it: it = place(k, 'bed', 1.0, 2.0, front=0.6, score=far_from(ds), room=nm, extra=dict(flat=f, master=False))
+        if it and it.get('ns'):
+            # nightstands in the 0.5 m side clearances reserved with the bed
+            a = it['a']; tu, tv = math.cos(math.radians(a)), -math.sin(math.radians(a)); fu, fv = math.sin(math.radians(a)), math.cos(math.radians(a))
+            for s_ in (1, -1):
+                cu = it['u'] / 100 + tu * s_ * (it['w'] / 200 + 0.26) - fu * (it['d'] / 200 - 0.23)
+                cv = it['v'] / 100 + tv * s_ * (it['w'] / 200 + 0.26) - fv * (it['d'] / 200 - 0.23)
+                items.append(dict(t='nightstand', u=round(cu * 100), v=round(cv * 100), a=a, w=45, d=42, room=nm, flat=f))
+        else: unplaced.append((nm, 'bed', f))
+        if not place(k, 'dresser', 1.0, 0.45, front=0.6, score=far_from(ds, -0.2), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=3.5): unplaced.append((nm, 'dresser', f))
+    elif nm == 'Lounge':
+        it = place(k, 'sofa', 2.2, 0.92, front=1.6, side_clear=0.5, score=lambda u, v, a: 0.3 * far_from(ds)(u, v, a) + near(1.0)(u, v, a), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']))
+        if not it: it = place(k, 'sofa', 2.0, 0.9, front=1.2, score=near(1.0), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=4.5)
+        if it:
+            a = it['a']; fu, fv = math.sin(math.radians(a)), math.cos(math.radians(a))
+            cu = it['u'] / 100 + fu * (0.46 + 0.45 + 0.3); cv = it['v'] / 100 + fv * (0.46 + 0.45 + 0.3)
+            items.append(dict(t='coffee', u=round(cu * 100), v=round(cv * 100), a=a, w=110, d=60, room=nm, flat=f))
+            occ |= poly_mask([[cu - 0.6, cv - 0.6], [cu + 0.6, cv - 0.6], [cu + 0.6, cv + 0.6], [cu - 0.6, cv + 0.6]])
+            # armchair beside the coffee table, facing across it
+            for s in (1, -1):
+                tu, tv = math.cos(math.radians(a)), -math.sin(math.radians(a))
+                au, av = cu + tu * s * 1.25, cv + tv * s * 1.25
+                m_ = poly_mask([[au - 0.45, av - 0.45], [au + 0.45, av - 0.45], [au + 0.45, av + 0.45], [au - 0.45, av + 0.45]])
+                if (m_ & (lab == k) & ~keep & ~occ).sum() == m_.sum():
+                    occ |= m_; aa = int((a + (-90 if s > 0 else 90)) % 360)
+                    items.append(dict(t='armchair', u=round(au * 100), v=round(av * 100), a=aa, w=85, d=85, room=nm, flat=f)); break
+        else: unplaced.append((nm, 'sofa', f))
+        # table 1.6 x 0.9 plus 0.7 m all round for the chairs (footprint 2.6 x 2.3 free, centred)
+        dn = place(k, 'dining', 2.6, 2.3, wall_back=False, score=near(1.0), room=nm, extra=dict(flat=f, chairs=6), near_to=(r['u'], r['v']), maxd=4.5)
+        if dn: dn['w'], dn['d'] = 160, 90
+        if not dn:
+            dn = place(k, 'dining', 2.2, 2.1, wall_back=False, score=near(1.0), room=nm, extra=dict(flat=f, chairs=4), near_to=(r['u'], r['v']), maxd=4.5)
+            if dn: dn['w'], dn['d'] = 120, 80
+            else: unplaced.append((nm, 'dining', f))
+    elif nm in ('Bath', 'Powder'):
+        if not place(k, 'wc', 0.4, 0.68, front=0.4, side_clear=0.1, score=far_from(ds, 0.5), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'wc', f))
+        vw = 0.8 if nm == 'Bath' else 0.55
+        if not place(k, 'vanity', vw, 0.5, front=0.5, score=far_from(ds, -0.3), room=nm, extra=dict(flat=f)):
+            if not place(k, 'vanity', 0.5, 0.42, front=0.4, room=nm, extra=dict(flat=f)): unplaced.append((nm, 'vanity', f))
+        if nm == 'Bath' and A >= 2.6:
+            if not place(k, 'shower', 0.9, 0.9, score=far_from(ds), room=nm, extra=dict(flat=f)) and not place(k, 'shower', 0.8, 0.8, score=far_from(ds), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'shower', f))
+    elif nm in ('W/R', 'Dress'):
+        if not any(i_.get('src') == 'dwg' and i_['t'] == 'wardrobe' and lab[ij(i_['u'] / 100, i_['v'] / 100)[1], ij(i_['u'] / 100, i_['v'] / 100)[0]] == k for i_ in items):
+            if not place(k, 'wardrobe', 1.5, 0.6, front=0.6, score=far_from(ds), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'wardrobe', f))
+    elif nm == 'Kitchen':
+        if not place(k, 'fridge', 0.7, 0.7, front=0.6, score=near(1.0), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=3.0): unplaced.append((nm, 'fridge', f))
+
+for it in items:
+    if 'flat' not in it: it['flat'] = flat_of(it['u'] / 100, it['v'] / 100)
+from collections import Counter
+cnt = Counter(i['t'] for i in items)
+out = dict(v=1, tower=T, plan='typ', floors=FLOORS, note='PR-7 furniture trial (tools/interior/build_furniture.py; FORMAT.md "furniture_T2.json"). Tower-local cm; a = the direction the front faces, (sin a, cos a) in (u, v).',
+           counts=dict(cnt), dwg_lines=cad_used, unplaced=[list(x) for x in unplaced], items=items)
+os.makedirs(f'{REPO}/public/models/seven/interior', exist_ok=True)
+json.dump(out, open(f'{REPO}/public/models/seven/interior/furniture_{T}.json', 'w'), separators=(',', ':'))
+print(dict(cnt), 'dwg', cad_used, 'unplaced', unplaced, file=sys.stderr)
+
+if os.environ.get('PLOT'):
+    import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(16, 20))
+    ax.imshow(np.where(closed, 0.2, np.where(keep, 0.75, 1.0)), origin='lower', extent=[u0, u0 + NU * C, v0, v0 + NV * C], cmap='gray', vmin=0, vmax=1)
+    col = dict(bed='tab:blue', nightstand='tab:cyan', sofa='tab:red', coffee='tab:orange', armchair='tab:pink', dining='tab:brown', wc='tab:purple', vanity='tab:green', shower='tab:olive', wardrobe='k', counter='tab:gray', fridge='y', dresser='tab:cyan')
+    for it in items:
+        a = math.radians(it['a']); fu, fv = math.sin(a), math.cos(a); tu, tv = fv, -fu
+        w, dd = it['w'] / 100, it['d'] / 100; cu, cv = it['u'] / 100, it['v'] / 100
+        cs = [(cu + tu * x * w / 2 + fu * y * dd / 2, cv + tv * x * w / 2 + fv * y * dd / 2) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))]
+        ax.plot(*zip(*cs), color=col.get(it['t'], 'r'), lw=1.5)
+        ax.plot([cu, cu + fu * dd / 2], [cv, cv + fv * dd / 2], color=col.get(it['t'], 'r'), lw=0.8)
+    for r in rooms: ax.text(r['u'], r['v'], r['name'][:8], fontsize=6, color='purple')
+    plt.savefig(os.environ['PLOT'], dpi=60, bbox_inches='tight')
