@@ -35,9 +35,12 @@ PASS_W = 3.0
 # Stair up-ends from the DWG (PR-B): every plan sheet (ground, 6, 7-12, 13-18, 19, 20, 21, 30-35, roof) has an "Up" and
 # a "Dn" text on each stair's floor landing, in front of the flight that climbs from it and the one that comes down to it.
 # STAIR_FLIP: stairs whose inferred floor-landing end is the wrong one (T5/T7 main were found in the stage-3 connectivity
-# check; T3 emg and T6 main from the DWG texts). STAIR_UP: stairs whose up flight is in the upper cross-axis lane (up = 1).
-STAIR_FLIP = {'T3': ['emg'], 'T5': ['main'], 'T6': ['main'], 'T7': ['main']}
-STAIR_UP = {'T1': ['main'], 'T3': ['emg'], 'T4': ['emg'], 'T6': ['emg']}
+# check; T6 main from the DWG texts). STAIR_UP: stairs whose up flight is in the upper cross-axis lane (up = 1).
+# Not applied: T3 emg. The DWG puts its floor landing at the +u end (foyer reached through the door at u 0.2, v -6.2..-7.1),
+# but GLB core walls (glb solids at v -6.7..-7.0) close that foyer on the typical floors, so the walk keeps the -u end
+# (reachable from the corridor) with up = 0, which is the same dog-leg with the floor and mid landings swapped. PR-3.
+STAIR_FLIP = {'T5': ['main'], 'T6': ['main'], 'T7': ['main']}
+STAIR_UP = {'T1': ['main'], 'T4': ['emg'], 'T6': ['emg']}
 CELL = 0.1
 
 def cm(x): return int(round(x * 100))
