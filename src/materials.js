@@ -218,8 +218,11 @@ function worldTile(mat, scale) {
       #ifdef USE_INSTANCING
         _wn = mat3(instanceMatrix) * _wn;
       #endif
-      _wn = abs(normalize(mat3(modelMatrix) * _wn));
-      vec2 _tile = (_wn.y > 0.55) ? _wpt.xz : ((_wn.x > _wn.z) ? _wpt.zy : _wpt.xy);
+      _wn = normalize(mat3(modelMatrix) * _wn);
+      // PR-D: vertical / sloped faces project along the face (no stretching on walls that run at an angle to the world axes)
+      vec2 _tile;
+      if (abs(_wn.y) > 0.55) _tile = _wpt.xz;
+      else { float _l = max(length(_wn.xz), 0.3); vec2 _t = _wn.xz / _l; _tile = vec2(dot(_wpt.xz, vec2(-_t.y, _t.x)), _wpt.y / _l); }
       _tile *= ${scale.toFixed(3)};
       #ifdef USE_NORMALMAP
         vNormalMapUv = _tile;
@@ -274,6 +277,123 @@ export function cutify(mat) {
   return mat;
 }
 
+/** Chain a world-position / world-normal varying pair (vXW, vXN) into a material patch. */
+function worldVaryings(sh, pre) {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', `#include <common>\nvarying vec3 ${pre}W; varying vec3 ${pre}N;`)
+    .replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        vec4 _q = vec4(transformed, 1.0);
+        vec3 _n = objectNormal;
+        #ifdef USE_INSTANCING
+          _q = instanceMatrix * _q; _n = mat3(instanceMatrix) * _n;
+        #endif
+        ${pre}W = (modelMatrix * _q).xyz; ${pre}N = normalize(mat3(modelMatrix) * _n);
+      }`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 ${pre}W; varying vec3 ${pre}N;\n${HASH}`);
+}
+function chain(mat, key, fn) {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => { if (prev) prev(sh, r); fn(sh); };
+  const k = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
+  mat.customProgramCacheKey = () => key + k();
+  return mat;
+}
+
+export const WIN = { uNear: { value: 0 } };
+/** PR-D: a random ~45% of the tower windows (above the podium) glow warm at night: lit rooms seen from outside. */
+function litWindows(mat) {
+  return chain(mat, 'litwin', (sh) => {
+    sh.uniforms.uNight = U.uNight;
+    sh.uniforms.uWinNear = WIN.uNear;
+    worldVaryings(sh, 'vWin');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uWinNear;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        vec3 an = abs(vWinN);
+        float hz = an.x > an.z ? vWinW.z : vWinW.x;
+        vec2 cell = floor(vec2(hz / 3.4, (vWinW.y - 0.3) / 3.048));
+        float face = an.x > an.z ? sign(vWinN.x) : 2.0 * sign(vWinN.z);
+        float r = h21(cell + vec2(face * 31.7, 5.3)), r2 = h21(cell * 1.31 + vec2(7.1 + face, 2.9));
+        // tower rooms: a random subset; podium street glass (lobbies, shopfronts): all lit, softer
+        float tower = step(31.0, vWinW.y);
+        float on = mix(0.45, step(0.55, r), tower) * (1.0 - step(0.5, an.y));
+        if (uWinNear > 0.0) on *= smoothstep(uWinNear, uWinNear + 8.0, distance(cameraPosition, vWinW));
+        vec3 warm = mix(vec3(1.0, 0.64, 0.34), vec3(1.0, 0.83, 0.6), r2);
+        warm = mix(warm, vec3(0.78, 0.86, 1.0), step(0.94, r2));
+        float fy = fract((vWinW.y - 0.3) / 3.048);
+        totalEmissiveRadiance += warm * on * (0.5 + 1.3 * r2) * (0.7 + 0.5 * smoothstep(0.1, 0.9, fy)) * uNight * uNight;
+      }`);
+  });
+}
+
+/** PR-D: a soft warm uplight wash at night on the tower faces just above the podium roof (ground-mounted floods). */
+function uplightWash(mat) {
+  return chain(mat, 'upwash', (sh) => {
+    sh.uniforms.uNight = U.uNight;
+    worldVaryings(sh, 'vUp');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        float vert = 1.0 - smoothstep(0.3, 0.6, abs(vUpN.y));
+        float y = vUpW.y - 30.4;
+        float wash = step(0.0, y) * exp(-y / 11.0) * (0.75 + 0.25 * sin(vUpW.x * 0.9 + vUpW.z * 0.9));
+        totalEmissiveRadiance += vec3(1.0, 0.8, 0.58) * wash * vert * uNight * 0.32;
+      }`);
+  });
+}
+
+/**
+ * PR-D parking decks (concrete inside the podium between the ground hall and the roof): sealed floor with painted bay
+ * lines (2.5 m bays, 5 m rows back to back, 6 m aisles with a dashed yellow centre line), plywood formwork panels on the
+ * soffits, board marks and tie holes on vertical faces. World axes; the podium grid runs square to them.
+ */
+export const PARK = { box: new THREE.Vector4(-66, -83, 100, 77), y: new THREE.Vector2(3.0, 29.6) };
+function parkingConcrete(mat) {
+  return chain(mat, 'park', (sh) => {
+    sh.uniforms.uParkBox = { value: PARK.box };
+    sh.uniforms.uParkY = { value: PARK.y };
+    worldVaryings(sh, 'vPk');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uParkBox; uniform vec2 uParkY;\nfloat gPaint;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      gPaint = 0.0;
+      if (vPkW.x > uParkBox.x && vPkW.x < uParkBox.z && vPkW.z > uParkBox.y && vPkW.z < uParkBox.w && vPkW.y > uParkY.x && vPkW.y < uParkY.y) {
+        vec3 P = vPkW;
+        float fw = fwidth(P.x) + fwidth(P.z);
+        if (vPkN.y > 0.6) {
+          diffuseColor.rgb *= vec3(0.86, 0.87, 0.88);
+          float zm = mod(P.z, 16.0), xm = mod(P.x, 2.5);
+          float inRow = step(zm, 5.0) + step(11.0, zm);
+          float bay = (1.0 - smoothstep(0.05, 0.05 + fw, min(xm, 2.5 - xm))) * inRow;
+          float rowEnd = 1.0 - smoothstep(0.05, 0.05 + fw, min(abs(zm - 5.0), abs(zm - 11.0)));
+          float dash = (1.0 - smoothstep(0.06, 0.06 + fw, abs(zm - 8.0))) * step(mod(P.x, 3.0), 1.5);
+          float white = max(bay, rowEnd);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.86, 0.84), white * 0.9);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.66, 0.16), dash * 0.9);
+          gPaint = max(white, dash);
+        } else if (vPkN.y < -0.6) {
+          vec2 q = P.xz / vec2(1.22, 2.44);
+          vec2 f = abs(fract(q) - 0.5);
+          float joint = smoothstep(0.492, 0.499, max(f.x, f.y));
+          float tone = h21(floor(q));
+          diffuseColor.rgb *= (0.94 + 0.08 * tone) * (1.0 - 0.18 * joint);
+        } else {
+          vec3 an = abs(vPkN);
+          float hz = an.x > an.z ? P.z : P.x;
+          float board = fract(P.y / 0.3);
+          float bline = smoothstep(0.46, 0.5, abs(board - 0.5));
+          float btone = h21(vec2(floor(P.y / 0.3), floor(hz / 2.4)));
+          vec2 tq = vec2(hz / 0.6, (P.y - 0.15) / 0.6);
+          float tie = 1.0 - smoothstep(0.04, 0.07, length(fract(tq) - 0.5) * 0.6);
+          float panel = smoothstep(0.495, 0.5, abs(fract(hz / 2.4) - 0.5));
+          diffuseColor.rgb *= (0.93 + 0.08 * btone) * (1.0 - 0.12 * bline) * (1.0 - 0.25 * tie) * (1.0 - 0.15 * panel);
+        }
+      }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.55, gPaint);`);
+  });
+}
+
 /** PBR set for the semantic materials baked into the exterior GLBs.
  *  Glass reflects the scene environment (an HDRI when one is loaded). Openings are
  *  already modeled, so the procedural mullion shader is not applied. */
@@ -303,6 +423,9 @@ export function createRealMaterials(M, maps) {
   R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 2.15, emissive: '#000000' });
   R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
   R.water_pool = phys({ name: 'water_pool', color: '#2f8fb3', roughness: 0.05, metalness: 0.02, normalMap: M.water.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.45, emissive: '#1aa6d8', emissiveIntensity: 0.04, transparent: true, opacity: 0.9 });
+  litWindows(R.glass);
+  uplightWash(R.facade_white);
+  parkingConcrete(R.concrete);
   for (const mat of Object.values(R)) cutify(mat);
   M.real = R;
   return R;

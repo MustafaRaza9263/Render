@@ -13,6 +13,10 @@ import { PodiumDoors } from './podium-doors.js';
 import { DOOR_NAME } from '../interior/doors.js';
 import { levelTag } from '../interior/lifts.js';
 import { HEAD, RADIUS, RADIUS_CROUCH } from './ground.js';
+import { buildOutdoorLights } from './lights.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { setInteriorEnv, setEnvScale, setNight } from '../interior/surface.js';
+import { U } from '../materials.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -39,7 +43,11 @@ const GRAVITY = 13;    // m/s^2
 const FALL_GAP = 0.5;  // ground this far below the feet starts a fall instead of a smoothed step down
 const DIP_K = 140;     // landing dip spring (1/s^2), critically damped
 const FOV_KICK = 7;    // extra degrees of field of view at full sprint
-const AMBIENT_IN = 0.9; // ambient light under the podium decks and inside the towers
+// PR-D: neutral ambient fill (the indoor environment probe gives the interiors their bounce light): inside the towers and
+// under the podium decks (parking: concrete under the sky probe needs more fill)
+const AMBIENT_IN = 0.3;
+const AMBIENT_POD = 0.6;
+const AMB_NIGHT = new THREE.Color('#ffe2c2');
 const HINT_MS = 5000;
 const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
@@ -172,8 +180,16 @@ export class WalkMode {
     this.podium = null;
     this.podiumP = null;
     this.podLights = null;
-    this.ambient = new THREE.AmbientLight('#fff1dc', 0);
+    this.ambient = new THREE.AmbientLight('#eef0f2', 0);
     this.ambient.name = 'WalkAmbient';
+    this.ambTarget = 0;
+    this.indoorLook = 0;  // PR-D: smoothed indoor 0..1, read by main.js (fog, AO, grade, exposure)
+    this.outLights = null; // PR-D: lamp posts, bollards (lights.js)
+    // PR-D indoor IBL: a neutral PMREM room probe for the interior materials (surface.js), made once
+    const pm = new THREE.PMREMGenerator(host.renderer);
+    this.envRT = pm.fromScene(new RoomEnvironment(), 0.04);
+    pm.dispose();
+    setInteriorEnv(this.envRT.texture);
     this.steps = new Footsteps();
     this.steps.setOn(this.settings.steps);
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -190,7 +206,7 @@ export class WalkMode {
     return !!this.flight || this.keys.size > 0 || this.stick.x !== 0 || this.stick.y !== 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
       || this.air || Math.abs(this.bodyY - (this.bodyTarget ?? this.pos.h)) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
       || Math.abs(this.dip) > 0.001 || this.bobAmp > 0.001 || Math.abs(this.camera.fov - this.fovTarget()) > 0.05
-      || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01
+      || Math.abs(this.ambient.intensity - this.ambTarget) > 0.01 || Math.abs(this.indoorLook - this.indoor) > 0.01
       || !!(this.interior && (this.interior.doorsBusy || this.interior.ride)) || !!(this.podDoors && this.podDoors.busy);
   }
 
@@ -359,6 +375,7 @@ export class WalkMode {
     this.steps.wake();
     this.loadPodium();
     if (this.podLights) this.podLights.visible = true;
+    if (this.outLights) this.outLights.group.visible = true;
     this.host.scene.add(this.ambient);
     if (this.walkAt) { this.enterAt(this.walkAt); return; }
     this.startEnter(null);
@@ -493,6 +510,7 @@ export class WalkMode {
     this.saved = null;
     if (this.interior) this.interior.setVisible(false);
     if (this.podLights) this.podLights.visible = false;
+    if (this.outLights) this.outLights.group.visible = false;
     if (this.podDoors) this.podDoors.visible = false;
     this.useText = '';
     this.hud.use.hidden = true;
@@ -560,11 +578,33 @@ export class WalkMode {
     this.stepLiftFx(dt);
     this.updateFloorLabel();
     this.updateSurface(dt);
+    const lit = this.stepNight();
     const fov = this.stepFov(dt);
     const near = this.stepNear();
     const changed = this.applyCamera(this.stepEye(dt) + this.stepRumble(dt)) || fov || near;
     if (changed || shown) this.minimap.draw(this.pos.x, this.pos.z, this.yaw, this.mapLevel());
-    return changed || shown;
+    return changed || shown || lit;
+  }
+
+  /** PR-D: follow the app's day / dusk / night level (fixtures, env, outdoor lights); build the outdoor fittings once. */
+  stepNight() {
+    let changed = false;
+    if (!this.outLights && this.podium && this.ground && this.interior) {
+      this.outLights = buildOutdoorLights(this.podium, this.ground, this.podLights);
+      this.outLights.group.visible = this.owns;
+      this.host.scene.add(this.outLights.group);
+      this.interior.setOutdoorLamps(this.outLights.lamps);
+      this.outLights.setNight(U.uNight.value);
+      changed = true;
+    }
+    const n = U.uNight.value;
+    if (setNight(n)) {
+      setEnvScale(1 - 0.45 * n);
+      this.ambient.color.set('#eef0f2').lerp(AMB_NIGHT, n);
+      if (this.outLights) this.outLights.setNight(n);
+      changed = true;
+    }
+    return changed;
   }
 
   /**
@@ -848,10 +888,13 @@ export class WalkMode {
       this.surf = this.ground ? this.ground.surface(this.pos.x, this.pos.z, this.pos.h) : { kind: 'street', covered: false };
       const it = this.interior;
       this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : this.surf.covered ? 1 : 0;
+      this.ambTarget = it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN : this.surf.covered ? AMBIENT_POD : 0;
     }
-    const t = this.indoor * AMBIENT_IN;
-    this.ambient.intensity += (t - this.ambient.intensity) * (1 - Math.exp(-3 * dt));
+    const t = this.ambTarget, e = 1 - Math.exp(-3 * dt);
+    this.ambient.intensity += (t - this.ambient.intensity) * e;
     if (Math.abs(t - this.ambient.intensity) < 0.005) this.ambient.intensity = t;
+    this.indoorLook += (this.indoor - this.indoorLook) * e;
+    if (Math.abs(this.indoor - this.indoorLook) < 0.005) this.indoorLook = this.indoor;
   }
 
   fovTarget() {

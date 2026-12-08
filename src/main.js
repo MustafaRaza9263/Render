@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { createMaterials, createRealMaterials, loadPlasterMaps, U } from './materials.js';
+import { createMaterials, createRealMaterials, loadPlasterMaps, U, WIN } from './materials.js';
 import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { TOWERS, Y_TOP, Y_POD } from './layout.js';
 import { buildTower } from './tower.js';
@@ -93,18 +93,19 @@ for (let i = 0; i < 24; i++) {
 }
 let envRT = null;
 let hdriEnv = null;
+let modeEnv = null;   // the sky probe of the current mode; walk mode swaps in its indoor room probe indoors (PR-D)
 function setSky(name, sunDir) {
   applySky(sky, SKY_PRESETS[name], sunDir);
   applySky(envSky, { ...SKY_PRESETS[name], disc: Math.min(SKY_PRESETS[name].disc, 3) }, sunDir);
   glowCards.visible = name === 'night';
   if (name === 'day' && hdriEnv) {
-    scene.environment = hdriEnv;
+    scene.environment = modeEnv = hdriEnv;
     scene.background = null;
     return;
   }
   if (envRT) envRT.dispose();
   envRT = pmrem.fromScene(envScene, 0, 1, 5000);
-  scene.environment = envRT.texture;
+  scene.environment = modeEnv = envRT.texture;
   scene.background = null;
 }
 
@@ -164,14 +165,14 @@ class ClampEffect extends Effect {
 // photographic grade: warm gain, gentle contrast around mid-grey, slight desaturation (ref renders)
 class GradeEffect extends Effect {
   constructor() {
-    super('Grade', `uniform vec3 uGain; uniform float uSat; uniform float uCon;
+    super('Grade', `uniform vec3 uGain; uniform float uSat; uniform float uCon; uniform float uExp;
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor){
-        vec3 c = max(inputColor.rgb, vec3(0.0));
+        vec3 c = max(inputColor.rgb, vec3(0.0)) * uExp;
         c = 0.18 * pow(c / 0.18, vec3(uCon));
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c = mix(vec3(l), c, uSat) * uGain;
         outputColor = vec4(c, inputColor.a);
-      }`, { uniforms: new Map([['uGain', new THREE.Uniform(new THREE.Vector3(1, 1, 1))], ['uSat', new THREE.Uniform(1)], ['uCon', new THREE.Uniform(1)]]) });
+      }`, { uniforms: new Map([['uGain', new THREE.Uniform(new THREE.Vector3(1, 1, 1))], ['uSat', new THREE.Uniform(1)], ['uCon', new THREE.Uniform(1)], ['uExp', new THREE.Uniform(1)]]) });
   }
 }
 const grade = new GradeEffect();
@@ -388,10 +389,10 @@ function applyMode(name) {
   M.steel.emissive.set('#ffe2b8'); M.steel.emissiveIntensity = n * n * 0.3;
   if (M.real) {
     const R = M.real;
-    R.glass.emissive.set('#ffd2a8'); R.glass.emissiveIntensity = n * n * 0.45;
+    R.glass.emissive.set('#ffd2a8'); R.glass.emissiveIntensity = n * n * 0.06; // PR-D: lit rooms are a random subset (materials.js litWindows)
     R.water_pool.emissive.set('#7fd4ff'); R.water_pool.emissiveIntensity = 0.05 + n * 1.15;
     R.facade_white.emissive.set('#ffcf9a'); R.facade_white.emissiveIntensity = n * n * 0.05;
-    R.gold_logo.emissive.set('#c9a227'); R.gold_logo.emissiveIntensity = n * 0.15;
+    R.gold_logo.emissive.set('#e0b44a'); R.gold_logo.emissiveIntensity = n * 0.7; // PR-D: backlit logo / name signage
   }
   M.carLights.color.setScalar(0.6 + n * 6);
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === name));
@@ -432,7 +433,46 @@ $('#btn-orbit').onclick = () => { controls.autoRotate = !controls.autoRotate; $(
 $('#btn-city').onclick = () => { setCity(!cityWant); };
 
 // ---------------- walk mode (lazy chunk) ----------------
-const WALK_FOG_D = 0.001;
+// PR-D: walk-mode look. Outdoors a gentle fog (the old 0.001 hazed the open Connect floor); indoors 0.25x of that.
+const WALK_FOG_OUT = 0.0005;
+const WALK_FOG_IN = 0.25;
+// Indoor grade: neutral gain (the warm exterior grade tinted the plaster pink-beige), a touch of contrast, mode exposure
+// night: the fittings are warm white (about 3000 K), so the indoor night grade leans warm and a little lower
+const IN_LOOK = {
+  day: { exp: 0.92, sat: 0.97, con: 1.07, gain: [1, 1, 1] },
+  dusk: { exp: 0.9, sat: 0.98, con: 1.06, gain: [1.02, 1, 0.97] },
+  night: { exp: 0.84, sat: 1.0, con: 1.08, gain: [1.05, 1.0, 0.9] },
+};
+const HEMI_GROUND = new THREE.Color('#a89a83'), HEMI_GROUND_WALK = new THREE.Color('#8e8c88');
+let aoWalk = null;
+/** Tight full-resolution contact AO while walking (wall / floor junctions), the wide 4 m half-res one for the aerial views. */
+function setWalkAO(on) {
+  if (!n8 || aoWalk === on) return;
+  aoWalk = on;
+  const high = Q === 'high';
+  Object.assign(n8.configuration, on
+    ? { aoRadius: 0.9, distanceFalloff: 0.3, intensity: high ? 2.4 : 2.1, halfRes: false, aoSamples: high ? 16 : 10, denoiseSamples: high ? 8 : 4, denoiseRadius: 6 }
+    : { aoRadius: 4.0, distanceFalloff: 1.2, intensity: high ? 1.6 : 1.25, halfRes: !high, aoSamples: high ? 16 : 8, denoiseSamples: high ? 8 : 4, denoiseRadius: 12 });
+}
+/** mix = walk camera share (0 orbit .. 1 walking), ind = walker indoors (0 .. 1). */
+function walkLook(mix, ind) {
+  const m = MODES[mode], L = IN_LOOK[mode], w = mix * ind;
+  const lerp = THREE.MathUtils.lerp;
+  grade.uniforms.get('uGain').value.set(lerp(m.grade[0], L.gain[0], w), lerp(m.grade[1], L.gain[1], w), lerp(m.grade[2], L.gain[2], w));
+  grade.uniforms.get('uSat').value = lerp(m.grade[3], L.sat, w);
+  grade.uniforms.get('uCon').value = lerp(m.grade[4], L.con, w);
+  grade.uniforms.get('uExp').value = lerp(1, L.exp, w);
+  bloom.luminanceMaterial.threshold = lerp(m.thr, Math.min(m.thr, 1.1), w);
+  bloom.intensity = lerp(m.bloom, Math.max(m.bloom, 0.35), w);
+  hemi.groundColor.copy(HEMI_GROUND).lerp(HEMI_GROUND_WALK, mix);
+  // indoors the exterior GLB faces around the walker (reveals, slab edges, cores) take the neutral room probe instead
+  // of the blue sky (same PMREM size, so no shader rebuild)
+  const env = w > 0.5 && walk && walk.envRT ? walk.envRT.texture : modeEnv;
+  if (env && scene.environment !== env) scene.environment = env;
+  // no lit-room glow on the windows right around an indoor walker (their own tower's glazing seen from inside)
+  WIN.uNear.value = w > 0.5 ? 22 : 0;
+  setWalkAO(mix > 0.5);
+}
 let walk = null;
 let walkLoading = null;
 function setAutoOrbit(on) {
@@ -578,8 +618,10 @@ function loop(now) {
   if (scene.fog && scene.fog.isFogExp2) {
     const far = camera.position.distanceTo(focus);
     const orbitFog = MODES[mode].fogD * (far > 900 ? 0.22 : 1);
-    const mix = walk ? walk.fogMix : 0;
-    scene.fog.density = orbitFog + (Math.max(MODES[mode].fogD, WALK_FOG_D) - orbitFog) * mix;
+    const mix = walk ? walk.fogMix : 0, ind = walk ? walk.indoorLook : 0;
+    const walkFog = Math.max(MODES[mode].fogD, WALK_FOG_OUT) * (1 - (1 - WALK_FOG_IN) * ind);
+    scene.fog.density = orbitFog + (walkFog - orbitFog) * mix;
+    if (walk || aoWalk) walkLook(mix, ind);
   }
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
@@ -632,7 +674,7 @@ const hdrPromise = (async () => {
     const rt = pmrem.fromEquirectangular(tex);
     tex.dispose();
     hdriEnv = rt.texture;
-    if (mode === 'day') { scene.environment = hdriEnv; scene.background = null; }
+    if (mode === 'day') { scene.environment = modeEnv = hdriEnv; scene.background = null; }
     requestRender();
     return hdriEnv;
   } catch (err) { console.warn('hdri', err); return null; }
