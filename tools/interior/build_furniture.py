@@ -51,9 +51,12 @@ def seg_poly(a, b, w):
     return [a2 + n, b2 + n, b2 - n, a2 - n]
 
 wall = ~poly_mask(slab)
+outside = ndimage.binary_dilation(wall, iterations=2)   # the facade band: the GLB glazing / sliders run along it
 for w in P['walls']: wall |= poly_mask(np.array(w).reshape(-1, 2) / 100.0)
 for l in P['lines']: wall |= poly_mask(seg_poly(np.array(l[:2]) / 100, np.array(l[2:]) / 100, 0.12))
-for w in P['wins']: wall |= poly_mask(seg_poly(np.array(w[:2]) / 100, np.array(w[2:]) / 100, 0.2))
+win = np.zeros_like(wall)
+for w in P['wins']: win |= poly_mask(seg_poly(np.array(w[:2]) / 100, np.array(w[2:]) / 100, 0.3))
+wall |= win
 for c in P['cols']: wall |= poly_mask([[M(c[0]), M(c[1])], [M(c[2]), M(c[1])], [M(c[2]), M(c[3])], [M(c[0]), M(c[3])]])
 closed = wall.copy()
 keep = np.zeros_like(wall)
@@ -98,6 +101,33 @@ for name, ru, rv in P['rooms']:
         if not len(nz): continue
         k = np.bincount(nz).argmax()
     rooms.append(dict(name=name, u=M(ru), v=M(rv), k=int(k)))
+# regions holding several labels (doorless openings: lounge + bedroom, bath + terrace) are split between the labels by
+# nearest label point, so each piece stays in its own room
+from collections import deque
+def geo_dist(R_, i0, j0):
+    D = np.full(R_.shape, np.inf); jlo_, ilo_ = np.argwhere(R_).min(0); jhi_, ihi_ = np.argwhere(R_).max(0)
+    if not R_[j0, i0]:
+        c_ = np.argwhere(R_[max(0, j0 - 3):j0 + 4, max(0, i0 - 3):i0 + 4])
+        if not len(c_): return D
+        j0, i0 = max(0, j0 - 3) + c_[0][0], max(0, i0 - 3) + c_[0][1]
+    D[j0, i0] = 0; q = deque([(j0, i0)])
+    while q:
+        j, i = q.popleft(); d = D[j, i] + 1
+        for dj, di in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            y, x = j + dj, i + di
+            if jlo_ <= y <= jhi_ and ilo_ <= x <= ihi_ and R_[y, x] and D[y, x] > d: D[y, x] = d; q.append((y, x))
+    return D
+_byk = {}
+for r in rooms: _byk.setdefault(r['k'], []).append(r)
+_jj, _ii = np.mgrid[0:NV, 0:NU]; _cu = u0 + (_ii + 0.5) * C; _cv = v0 + (_jj + 0.5) * C
+for k_, rs in _byk.items():
+    if len(rs) < 2: continue
+    R_ = lab == k_
+    # geodesic (walking) distance from each label inside the region: the split falls at the openings between rooms
+    dd_ = np.stack([geo_dist(R_, *ij(r['u'], r['v'])) for r in rs])
+    near_ = dd_.argmin(0)
+    for x_, r in enumerate(rs):
+        nlab += 1; lab[R_ & (near_ == x_)] = nlab; r['k'] = nlab
 areas = ndimage.sum(np.ones_like(lab), lab, index=np.arange(nlab + 1)) * C * C
 # flats: the entry doors (flats list) -> region of the flat side; rooms get the flat of the nearest entry door (geodesic is
 # overkill here: plan distance to the door midpoint, the flats are compact)
@@ -160,11 +190,14 @@ def place(k, t, w, dd, front=0.0, score=None, wall_back=True, room=None, extra=N
                     # cells just behind the back edge
                     hu, hv = bu - fu * (dd / 2 + 0.06), bv - fv * (dd / 2 + 0.06)
                     tu, tv = fv, -fu   # along the width
-                    n_b = 0; n_w = 0
+                    n_b = 0; n_w = 0; n_g = 0
                     for q in np.linspace(-w / 2 + 0.05, w / 2 - 0.05, 7):
                         pi, pj = ij(hu + tu * q, hv + tv * q)
-                        n_b += 1; n_w += bool(closed[pj, pi]) if (0 <= pi < NU and 0 <= pj < NV) else 1
-                    if n_w < n_b: continue
+                        n_b += 1
+                        if 0 <= pi < NU and 0 <= pj < NV: n_w += bool(closed[pj, pi]); n_g += bool(win[pj, pi] or outside[pj, pi])
+                        else: n_w += 1
+                    # the back on a solid wall, never on glazing (windows / balcony sliders)
+                    if n_w < n_b or n_g > 1: continue
                 sc = score(bu, bv, a) if score else 0
                 if best is None or sc > best[0]: best = (sc, bu, bv, a, i, j, nx, ny)
     if best is None: return None
@@ -256,11 +289,12 @@ for r in rooms:
                 cu = it['u'] / 100 + tu * s_ * (it['w'] / 200 + 0.26) - fu * (it['d'] / 200 - 0.23)
                 cv = it['v'] / 100 + tv * s_ * (it['w'] / 200 + 0.26) - fv * (it['d'] / 200 - 0.23)
                 items.append(dict(t='nightstand', u=round(cu * 100), v=round(cv * 100), a=a, w=45, d=42, room=nm, flat=f))
-        else: unplaced.append((nm, 'bed', f))
+        if not it: unplaced.append((nm, 'bed', f))
         if not place(k, 'dresser', 1.0, 0.45, front=0.6, score=far_from(ds, -0.2), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=3.5): unplaced.append((nm, 'dresser', f))
     elif nm == 'Lounge':
         it = place(k, 'sofa', 2.2, 0.92, front=1.6, side_clear=0.5, score=lambda u, v, a: 0.3 * far_from(ds)(u, v, a) + near(1.0)(u, v, a), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']))
         if not it: it = place(k, 'sofa', 2.0, 0.9, front=1.2, score=near(1.0), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=4.5)
+        if not it: it = place(k, 'sofa', 1.9, 0.88, front=1.0, score=near(1.0), room=nm, extra=dict(flat=f))
         if it:
             a = it['a']; fu, fv = math.sin(math.radians(a)), math.cos(math.radians(a))
             cu = it['u'] / 100 + fu * (0.46 + 0.45 + 0.3); cv = it['v'] / 100 + fv * (0.46 + 0.45 + 0.3)
@@ -283,15 +317,15 @@ for r in rooms:
             if dn: dn['w'], dn['d'] = 120, 80
             else: unplaced.append((nm, 'dining', f))
     elif nm in ('Bath', 'Powder'):
-        if not place(k, 'wc', 0.4, 0.68, front=0.4, side_clear=0.1, score=far_from(ds, 0.5), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'wc', f))
+        if not place(k, 'wc', 0.4, 0.68, front=0.4, side_clear=0.1, score=far_from(ds, 0.5), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.2): unplaced.append((nm, 'wc', f))
         vw = 0.8 if nm == 'Bath' else 0.55
-        if not place(k, 'vanity', vw, 0.5, front=0.5, score=far_from(ds, -0.3), room=nm, extra=dict(flat=f)):
-            if not place(k, 'vanity', 0.5, 0.42, front=0.4, room=nm, extra=dict(flat=f)): unplaced.append((nm, 'vanity', f))
+        if not place(k, 'vanity', vw, 0.5, front=0.5, score=far_from(ds, -0.3), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.2):
+            if not place(k, 'vanity', 0.5, 0.42, front=0.4, room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.2): unplaced.append((nm, 'vanity', f))
         if nm == 'Bath' and A >= 2.6:
-            if not place(k, 'shower', 0.9, 0.9, score=far_from(ds), room=nm, extra=dict(flat=f)) and not place(k, 'shower', 0.8, 0.8, score=far_from(ds), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'shower', f))
+            if not place(k, 'shower', 0.9, 0.9, score=far_from(ds), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.2) and not place(k, 'shower', 0.8, 0.8, score=far_from(ds), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.2): unplaced.append((nm, 'shower', f))
     elif nm in ('W/R', 'Dress'):
         if not any(i_.get('src') == 'dwg' and i_['t'] == 'wardrobe' and lab[ij(i_['u'] / 100, i_['v'] / 100)[1], ij(i_['u'] / 100, i_['v'] / 100)[0]] == k for i_ in items):
-            if not place(k, 'wardrobe', 1.5, 0.6, front=0.6, score=far_from(ds), room=nm, extra=dict(flat=f)): unplaced.append((nm, 'wardrobe', f))
+            if not place(k, 'wardrobe', 1.5, 0.6, front=0.6, score=far_from(ds), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=2.5): unplaced.append((nm, 'wardrobe', f))
     elif nm == 'Kitchen':
         if not place(k, 'fridge', 0.7, 0.7, front=0.6, score=near(1.0), room=nm, extra=dict(flat=f), near_to=(r['u'], r['v']), maxd=3.0): unplaced.append((nm, 'fridge', f))
 

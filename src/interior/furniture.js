@@ -38,11 +38,11 @@ function mats() {
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
+const CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
 const ROUND = new Map();
 function rounded(w, h, d, r) {
   const k = `${w.toFixed(2)},${h.toFixed(2)},${d.toFixed(2)},${r}`;
-  if (!ROUND.has(k)) ROUND.set(k, new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * 0.999));
+  if (!ROUND.has(k)) ROUND.set(k, new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w / 2, h / 2, d / 2) * 0.999));
   return ROUND.get(k);
 }
 
