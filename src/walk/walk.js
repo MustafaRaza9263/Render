@@ -891,7 +891,10 @@ export class WalkMode {
       this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : this.surf.covered ? 1 : 0;
       const park = !(it && (it.in || it.bridge)) && this.surf.covered;
       // PR-D: the parking decks dim at night (the battens carry them) and stay cool-neutral, not warm
-      this.ambTarget = !park ? (it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN : 0) : AMBIENT_POD * (1 - 0.45 * U.uNight.value);
+      // PR-D: the open Connect floor (floor 20) is too deep for the 6-light pool at night: a night fill there
+      const ti = it && it.in, lv = ti && ti.ready ? ti.data.levels[ti.levelIndexAt(this.pos.h)] : null;
+      const fill = lv && lv.plan === 'conn' ? 1 + 1.2 * U.uNight.value : 1;
+      this.ambTarget = !park ? (it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN * fill : 0) : AMBIENT_POD * (1 - 0.45 * U.uNight.value);
       this.ambient.color.copy(AMB_DAY).lerp(park ? AMB_PARK_NIGHT : AMB_NIGHT, U.uNight.value);
     }
     const t = this.ambTarget, e = 1 - Math.exp(-3 * dt);
