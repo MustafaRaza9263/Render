@@ -44,6 +44,13 @@
 .wk-reticle{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:rgba(255,255,255,.75);box-shadow:0 0 0 1px rgba(0,0,0,.25);opacity:.45;transition:opacity .2s ease}
 .walk-hud.locked .wk-reticle{opacity:1}
 .walk-hud.touch .wk-reticle,.walk-hud.paused .wk-reticle{opacity:0}
+/* PR-4 door prompt: under the reticle; a button on touch (tap to open / close) */
+.wk-use{position:absolute;left:50%;top:calc(50% + 30px);transform:translateX(-50%);height:34px;padding:0 14px 0 8px;font-size:13px;z-index:2}
+.wk-use[hidden]{display:none}
+.wk-use kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;
+  background:rgba(255,255,255,.16);box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);font:600 11px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#d8b86a}
+.walk-hud.touch .wk-use{top:auto;bottom:calc(150px + env(safe-area-inset-bottom, 0px));height:44px;padding:0 18px;font-size:15px}
+.walk-hud.paused .wk-use{display:none}
 .wk-look-zone{position:absolute;inset:0;z-index:0;pointer-events:auto;touch-action:none}
 .wk-stick-zone{position:absolute;z-index:1;left:0;bottom:0;width:50%;height:60%;pointer-events:auto;touch-action:none}
 .wk-stick{
@@ -142,6 +149,6 @@
   .wk-switch{min-height:44px;font-size:15px}
 }
 @media (prefers-reduced-motion: reduce){
-  .walk-hud,.wk-btn,.wk-hint,.wk-reticle,.wk-stick,.wk-knob,.wk-switch::before,.wk-switch::after{transition:none}
+  .walk-hud,.wk-btn,.wk-use,.wk-hint,.wk-reticle,.wk-stick,.wk-knob,.wk-switch::before,.wk-switch::after{transition:none}
   .wk-pop,.wk-pop.open{transition:none}
 }

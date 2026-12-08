@@ -9,6 +9,8 @@ import { localToWeb } from '../interior/tower.js';
 import { findStand, RADIUS_IN } from '../interior/collide.js';
 import { loadPodium, buildPodiumLights } from './podium.js';
 import { Footsteps } from './audio.js';
+import { PodiumDoors } from './podium-doors.js';
+import { DOOR_NAME } from '../interior/doors.js';
 import { HEAD, RADIUS, RADIUS_CROUCH } from './ground.js';
 import './walk.css';
 
@@ -144,6 +146,9 @@ export class WalkMode {
     this.crouchKey = false;    // C held (desktop)
     this.crouchToggle = false; // crouch button (touch)
     this.jumpReq = false;
+    this.useReq = false;   // PR-4: E / the door button
+    this.useText = '';
+    this.podDoors = null;
     this.bodyY = SPAWN.ground; // feet height; follows pos.h on the ground, ballistic in the air
     this.vy = 0;
     this.air = false;
@@ -178,7 +183,8 @@ export class WalkMode {
     return !!this.flight || this.keys.size > 0 || this.stick.x !== 0 || this.stick.y !== 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
       || this.air || Math.abs(this.bodyY - (this.bodyTarget ?? this.pos.h)) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
       || Math.abs(this.dip) > 0.001 || this.bobAmp > 0.001 || Math.abs(this.camera.fov - this.fovTarget()) > 0.05
-      || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01;
+      || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01
+      || !!(this.interior && this.interior.doorsBusy) || !!(this.podDoors && this.podDoors.busy);
   }
 
   buildHud() {
@@ -211,9 +217,9 @@ export class WalkMode {
           <dl class="wk-keys">
             ${this.touch ? `
             <dt>Left thumb</dt><dd>Walk</dd><dt>Drag</dt><dd>Look around</dd>
-            <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd>` : `
+            <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd><dt>Door button</dt><dd>Open / close the door in front</dd>` : `
             <dt>W A S D / arrows</dt><dd>Walk</dd><dt>Mouse</dt><dd>Look (click to capture)</dd>
-            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>Esc</dt><dd>Pause</dd>`}
+            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>E</dt><dd>Open / close the door in front</dd><dt>Esc</dt><dd>Pause</dd>`}
           </dl>
           <p class="wk-pause-tip">Towers: in through the ground lobby, up the stairs; floor 20 has the sky bridges. The podium hall leads up the car ramps to every parking deck and the roof garden.</p>
           <div class="wk-pause-row">
@@ -223,6 +229,7 @@ export class WalkMode {
         </div>
       </div>
       <div class="wk-reticle" aria-hidden="true"></div>
+      <button type="button" class="wk-btn wk-use" hidden></button>
       ${this.touch ? `
       <div class="wk-look-zone"></div>
       <div class="wk-stick-zone"><div class="wk-stick" aria-hidden="true"><div class="wk-knob"></div></div></div>
@@ -243,8 +250,10 @@ export class WalkMode {
     const pause = root.querySelector('.wk-pause');
     root.querySelector('.wk-resume').addEventListener('click', () => this.resume(true));
     root.querySelector('.wk-quit').addEventListener('click', () => { this.resume(false); this.exit(); });
+    const use = root.querySelector('.wk-use');
+    use.addEventListener('click', (e) => { e.preventDefault(); this.useReq = true; this.host.requestRender(); });
     return {
-      pause, jump: root.querySelector('.wk-jump'), crouch: root.querySelector('.wk-crouch'),
+      pause, use, jump: root.querySelector('.wk-jump'), crouch: root.querySelector('.wk-crouch'),
       root, exit, hint: root.querySelector('.wk-hint'), floor: root.querySelector('.wk-floor'),
       map: root.querySelector('.wk-map canvas'), gear: root.querySelector('.wk-gear'), pop: root.querySelector('.wk-pop'),
       lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
@@ -379,6 +388,10 @@ export class WalkMode {
     this.host.setAutoOrbit(false);
     controls.enabled = false;
     if (!this.ground) this.ground = createGround(this.host.isCityOn());
+    if (!this.podDoors) this.podDoors = new PodiumDoors(this.host.scene);
+    this.podDoors.visible = true;
+    this.ground.setBlocker((x, z, h, r) => this.podDoors.blocks(x, z, h, r));
+    if (this.interior) this.interior.groundRef = this.ground;
     this.ground.setCity(this.host.isCityOn());
     if (this.podium) this.ground.setPodium(this.podium);
     if (spot) {
@@ -418,7 +431,7 @@ export class WalkMode {
       this.showHint('Left thumb to walk · drag to look · jump and crouch buttons on the right');
     } else {
       this.detachInput = attachDesktop(this, this.host.canvas);
-      this.showHint('Click to look around · W A S D to move · Shift run · Space jump · C crouch · Esc pause');
+      this.showHint('Click to look around · W A S D to move · Shift run · Space jump · C crouch · E doors · Esc pause');
     }
     this.host.requestRender();
   }
@@ -455,6 +468,9 @@ export class WalkMode {
     this.saved = null;
     if (this.interior) this.interior.setVisible(false);
     if (this.podLights) this.podLights.visible = false;
+    if (this.podDoors) this.podDoors.visible = false;
+    this.useText = '';
+    this.hud.use.hidden = true;
     this.ambient.intensity = 0;
     this.ambient.removeFromParent();
     this.hud.root.hidden = true;
@@ -514,7 +530,8 @@ export class WalkMode {
     }
     if (!this.active) return false;
     if (!this.paused) this.stepMove(dt);
-    const shown = this.interior ? this.interior.update(this.pos, dt) : false;
+    const doors = this.stepDoors(dt);
+    const shown = (this.interior ? this.interior.update(this.pos, dt) : false) || doors;
     this.updateFloorLabel();
     this.updateSurface(dt);
     const fov = this.stepFov(dt);
@@ -522,6 +539,53 @@ export class WalkMode {
     const changed = this.applyCamera(this.stepEye(dt)) || fov || near;
     if (changed || shown) this.minimap.draw(this.pos.x, this.pos.z, this.yaw, this.mapLevel());
     return changed || shown;
+  }
+
+  /**
+   * PR-4 doors: the podium doors (automatic glass doors follow the walker), the door in front of the walker (prompt,
+   * E or the door button toggles it). Tower door leaves advance in InteriorManager.update. Returns true when a podium
+   * leaf moved.
+   */
+  stepDoors(dt) {
+    let moved = false;
+    const it = this.interior;
+    if (this.podDoors) {
+      const r = this.podDoors.step(dt, this.pos, this.crouch ? RADIUS_CROUCH : RADIUS);
+      for (const e of r.events) this.steps.door('slide', e.opening);
+      moved = r.moved;
+      if (this.podDoors.push && !(it && (it.in || it.bridge))) { this.ground.move(this.pos, this.podDoors.push[0], this.podDoors.push[1]); moved = true; }
+    }
+    let f = null;
+    if (!this.paused && !this.air) {
+      if (it && it.in) { const h = it.doorFocus(this.pos, this.yaw); if (h) f = { kind: 'in', ...h }; }
+      else if (this.podDoors && !(it && it.bridge)) { const h = this.podDoors.focus(this.pos, -Math.sin(this.yaw), -Math.cos(this.yaw)); if (h) f = { kind: 'pod', ...h }; }
+    }
+    if (this.useReq) { this.useReq = false; if (f) this.useDoor(f); }
+    this.setUsePrompt(f);
+    return moved;
+  }
+
+  /** Open or close the focused door, with its sound. */
+  useDoor(f) {
+    const opening = f.kind === 'in' ? f.pd.toggle(f.li, f.dr) === 1 : this.podDoors.toggle(f);
+    const t = f.dr.type;
+    this.steps.door(f.dr.slide ? 'slide' : t === 'stair' || t === 'service' ? 'steel' : 'swing', opening);
+    this.host.requestRender();
+  }
+
+  setUsePrompt(f) {
+    let text = '';
+    if (f) {
+      const pd = f.kind === 'in' ? f.pd : f.it.pd, li = f.kind === 'in' ? f.li : 0;
+      const a = pd.anim.get(`${li}:${f.dr.i}`);
+      const open = a ? a.target === 1 : pd.frac(li, f.dr) > 0.5;
+      text = `${open ? 'Close' : 'Open'} ${DOOR_NAME[f.dr.type] || 'door'}`;
+    }
+    if (text === this.useText) return;
+    this.useText = text;
+    const el = this.hud.use;
+    el.innerHTML = text ? `${this.touch ? '' : '<kbd>E</kbd>'}<span>${text}</span>` : '';
+    el.hidden = !text;
   }
 
   /** HUD label such as "Floor 14 · Imperial"; hidden on the street. */

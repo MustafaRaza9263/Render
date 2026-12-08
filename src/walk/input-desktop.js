@@ -27,6 +27,10 @@ export function attachDesktop(walk, canvas) {
       if (!e.repeat) walk.jumpReq = true;
       e.preventDefault();
       walk.host.requestRender();
+    } else if (e.code === 'KeyE') {
+      if (!e.repeat) walk.useReq = true;   // PR-4: open / close the door in front
+      e.preventDefault();
+      walk.host.requestRender();
     } else if (e.code === 'KeyC') {
       walk.crouchKey = true;
       e.preventDefault();
