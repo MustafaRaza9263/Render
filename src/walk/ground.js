@@ -49,8 +49,10 @@ export function createGround(cityOn) {
     if (c < 0 || height[c] === BLOCKED) return false;
     return city || (flags[c] & INSIDE) !== 0;
   }
-  /** True when the podium layers decide at (x, z) for a walker at height h. */
-  const podDecides = (x, z, h) => !!pod && (h > 2.5 || podiumHasGround(pod, x, z));
+  /** True when the podium layers decide at (x, z) for a walker at height h: above 2.5 m, where the podium has a
+   *  ground-level layer, or where it has a layer within a step of h (the car ramps climb through 2.5 m over cells
+   *  whose lowest layer is already above it; without this the street grid decided there and the ramps stalled at 2.43 m). */
+  const podDecides = (x, z, h) => !!pod && (h > 2.5 || podiumHasGround(pod, x, z) || podiumLayer(pod, x, z, h, STEP_UP, STEP_DOWN, 0) >= 0);
   /** Ground height in metres at (x, z) near height h (default: street level), or NaN when not walkable. */
   function heightAt(x, z, h = 0.6) {
     if (podDecides(x, z, h)) {

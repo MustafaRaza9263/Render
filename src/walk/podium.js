@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { fetchArrayBuffer } from '../net.js';
+import { PODIUM_DOORS } from '../data/podium_doors.js';
+
+export { PODIUM_DOORS };
 
 // Walkable layers of the podium (ground hall, parking decks, car ramps, court steps, roof garden), generated
 // offline from podium.glb by tools/podium/build_podium.mjs. Pure lookups; ground.js does the collision.
@@ -9,14 +12,6 @@ export const PODIUM_REL = 'models/seven/interior/podium.bin';
 const MAGIC = 0x314c4450; // 'PDL1'
 export const COVERED = 1; // flag bit: something within 12 m above the head (indoor light)
 export const GRASS = 2;   // flag bit: planted surface (footsteps)
-
-// Street doors into the podium hall, web metres; must match DOORS in tools/podium/build_podium.mjs.
-// The GLB draws the door leaves closed, so walk mode discards them with permanent cut boxes.
-export const PODIUM_DOORS = [
-  { x0: -21.4, x1: -17.8, z0: 58.6, z1: 59.3, y0: 1.15, y1: 3.7 },   // 'Ambiance Events' glass doors, south street
-  { x0: -27.2, x1: -24.6, z0: 45.0, z1: 46.1, y0: 1.15, y1: 3.7 },   // louvre screen: Ambiance hall -> main podium hall
-  { x0: -3.2, x1: -0.6, z0: 45.0, z1: 46.1, y0: 1.15, y1: 3.7 },
-];
 
 export function parsePodium(buf) {
   const dv = new DataView(buf);
@@ -92,12 +87,10 @@ export function buildPodiumLights(p) {
 
 /** World -> unit-cube matrices for the door cut boxes (CUT uniform, see materials.js). */
 export function doorCutMatrices() {
-  return PODIUM_DOORS.map((d) => {
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3((d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2, (d.z0 + d.z1) / 2),
-      new THREE.Quaternion(),
-      new THREE.Vector3((d.x1 - d.x0) / 2, (d.y1 - d.y0) / 2, (d.z1 - d.z0) / 2),
-    );
-    return m.invert();
-  });
+  const up = new THREE.Vector3(0, 1, 0);
+  return PODIUM_DOORS.map((d) => new THREE.Matrix4().compose(
+    new THREE.Vector3(d.x, (d.y0 + d.y1) / 2, d.z),
+    new THREE.Quaternion().setFromAxisAngle(up, d.a || 0),
+    new THREE.Vector3(d.w / 2, (d.y1 - d.y0) / 2, d.d / 2),
+  ).invert());
 }
