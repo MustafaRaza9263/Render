@@ -76,6 +76,69 @@ export class Footsteps {
     o.stop(t + dec + 0.02);
   }
 
+  /** Filtered noise burst: band-pass f Hz, gain peak g, attack a s, decay d s, starting `at` s from now. */
+  burst(f, q, g, a, d, at = 0, rate = 1) {
+    const c = this.ctx;
+    const t = c.currentTime + 0.005 + at;
+    const src = c.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = rate;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+    const gn = c.createGain();
+    gn.gain.setValueAtTime(0, t);
+    gn.gain.linearRampToValueAtTime(g, t + a);
+    gn.gain.exponentialRampToValueAtTime(0.0008, t + a + d);
+    src.connect(bp).connect(gn).connect(this.out);
+    src.start(t, Math.random() * 0.05, Math.min(0.24, a + d + 0.02));
+  }
+
+  /** Low sine knock: f Hz falling to 0.6 f, gain g, decay d s, `at` s from now. */
+  knock(f, g, d, at = 0) {
+    const c = this.ctx;
+    const t = c.currentTime + 0.005 + at;
+    const o = c.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 0.6, t + d);
+    const g0 = c.createGain();
+    g0.gain.setValueAtTime(0, t);
+    g0.gain.linearRampToValueAtTime(g, t + 0.004);
+    g0.gain.exponentialRampToValueAtTime(0.0008, t + d);
+    o.connect(g0).connect(this.out);
+    o.start(t); o.stop(t + d + 0.02);
+  }
+
+  /**
+   * PR-4 door sounds. kind: 'swing' (wood / painted leaves), 'steel' (stair and service doors), 'slide' (pocket and
+   * automatic glass sliders). opening: true when it starts to open, false when it starts to close (the shut lands
+   * at the end of the 0.5 s swing).
+   */
+  door(kind, opening) {
+    const c = this.ctx;
+    if (!this.on || !c || c.state !== 'running') return;
+    if (kind === 'slide') {
+      // soft roller whoosh, then a felt stop
+      this.burst(700, 0.7, 0.05, 0.12, 0.12, 0, 0.6);
+      this.burst(500, 0.7, 0.04, 0.05, 0.08, 0.22, 0.5);
+      this.knock(opening ? 140 : 110, 0.08, 0.08, 0.45);
+      return;
+    }
+    const steel = kind === 'steel';
+    if (opening) {
+      // latch click, then the air of the leaf
+      this.burst(steel ? 3200 : 2600, 3, 0.16, 0.002, 0.03);
+      this.burst(steel ? 2100 : 1800, 4, 0.07, 0.002, 0.03, 0.05);
+      this.burst(450, 0.6, 0.035, 0.15, 0.25, 0.06, 0.5);
+    } else {
+      this.burst(450, 0.6, 0.03, 0.12, 0.2, 0, 0.5);
+      // the leaf meets the stop: a thud and the latch
+      this.knock(steel ? 120 : 85, steel ? 0.3 : 0.38, steel ? 0.16 : 0.12, 0.46);
+      this.burst(steel ? 2400 : 1500, 1.2, 0.12, 0.003, 0.06, 0.46);
+      this.burst(3000, 3, 0.1, 0.002, 0.025, 0.49);
+    }
+  }
+
   /** Landing after a jump or a drop; impact in m/s. */
   land(kind, impact) {
     const k = Math.min(1.5, 0.5 + impact / 5);
