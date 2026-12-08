@@ -32,9 +32,12 @@ SLAB = 0.152
 LOBBY_TOP = 7.30       # ground lobby ceiling (GLB podium L1 slab band starts 7.32)
 PASS_TOP = 3.66        # entrance passage ceiling
 PASS_W = 3.0
-# Stairs whose inferred floor-landing end is flipped by hand (see the connectivity note where it is applied).
-# To swap which lane climbs instead, edit `up` (0/1) of that stair in the output JSON or add it here.
-STAIR_FLIP = {'T5': ['main'], 'T7': ['main']}
+# Stair up-ends from the DWG (PR-B): every plan sheet (ground, 6, 7-12, 13-18, 19, 20, 21, 30-35, roof) has an "Up" and
+# a "Dn" text on each stair's floor landing, in front of the flight that climbs from it and the one that comes down to it.
+# STAIR_FLIP: stairs whose inferred floor-landing end is the wrong one (T5/T7 main were found in the stage-3 connectivity
+# check; T3 emg and T6 main from the DWG texts). STAIR_UP: stairs whose up flight is in the upper cross-axis lane (up = 1).
+STAIR_FLIP = {'T3': ['emg'], 'T5': ['main'], 'T6': ['main'], 'T7': ['main']}
+STAIR_UP = {'T1': ['main'], 'T3': ['emg'], 'T4': ['emg'], 'T6': ['emg']}
 CELL = 0.1
 
 def cm(x): return int(round(x * 100))
@@ -74,14 +77,16 @@ def load(t, plan, fit=None, mirror_u=False):
     return d
 
 GLB_SOLIDS = json.load(open(f'{REPO}/tools/interior/glb_solids.json'))['towers']
-CUT_INSET = 0.3   # stair cut boxes stay this far inside the GLB slab outline, so the facade, balconies and rails are never cut
+CUT_INSET = 0.3   # lobby/legacy cut inset (m) from the GLB slab outline, so the facade, balconies and rails are never cut
+STAIR_CUT_INSET = 0.05  # stair cut boxes: the whole shaft rect (PR-B), kept only this far inside the slab outline. The strips
+                        # the 0.3 m inset left were GLB slab edges inside the stair well (no GLB solids or rails there).
 
-def clip_cut(r, slab, core_open):
+def clip_cut(r, slab, core_open, inset=None):
     """Shrink rect r (metres) side by side until it lies inside the floor outline (GLB slab outline plus the re-opened
     stair-well notches) inset by CUT_INSET."""
     from shapely.geometry import Polygon, box
     from shapely.ops import unary_union
-    inner = unary_union([Polygon(slab).buffer(0)] + [box(*b) for b in core_open]).buffer(-CUT_INSET, join_style=2)
+    inner = unary_union([Polygon(slab).buffer(0)] + [box(*b) for b in core_open]).buffer(-(CUT_INSET if inset is None else inset), join_style=2)
     r = list(r)
     for _ in range(200):
         b = box(*r)
@@ -592,10 +597,12 @@ for t in range(1, 8):
         for st in stairs:
             if st['id'] == sid:
                 st['enter'] = -st['enter']; st['dA'], st['dB'] = st['dB'], st['dA']
+    for st in stairs:
+        st['up'] = 1 if st['id'] in STAIR_UP.get(tid, ()) else 0
     lobby_cm = [cm(x) for x in lobby]
     cuts = [
-        {'id': 'main', 'rect': [cm(x) for x in clip_cut(ms, slab, core_open)], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
-        {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
+        {'id': 'main', 'rect': [cm(x) for x in clip_cut(ms, slab, core_open, STAIR_CUT_INSET)], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
+        {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open, STAIR_CUT_INSET)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
         {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
     ]
     if ent_p:
