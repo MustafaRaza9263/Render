@@ -12,7 +12,7 @@ import { PlanSigns } from './signs.js';
 // One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
 
-const PLANS = ['gnd', 'typ', 'conn'];
+const PLANS = ['bas', 'gnd', 'pod', 'typ', 'conn'];
 const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil', 'hallFloor', 'lobbyFloor', 'hallCeil', 'trim', 'fixture', 'feature', 'metal'];
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();

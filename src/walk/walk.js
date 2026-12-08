@@ -88,7 +88,7 @@ function parseWalkAt() {
 function walkAtSpot(ti, n) {
   const d = ti.data;
   let k = d.levels.findIndex((l) => String(l.n) === String(n));
-  if (k < 0) k = 1;
+  if (k < 0) k = d.levels.findIndex((l) => l.plan === 'typ');
   const level = d.levels[k];
   let u, v, h = level.y;
   if (level.plan === 'gnd') {
@@ -99,6 +99,13 @@ function walkAtSpot(ti, n) {
       const along = (e.dir > 0 ? r[e.ax] : r[2 + e.ax]) - e.dir * 0.8, across = (r[ay] + r[2 + ay]) / 2;
       [u, v] = e.ax === 0 ? [along, across] : [across, along];
     } else { u = (d.lobby[0] + d.lobby[2]) / 200; v = (d.lobby[1] + d.lobby[3]) / 200; }
+  } else if (level.plan === 'bas' || level.plan === 'pod') {
+    // PR-E: the lift lobby (in front of the lift bank)
+    const cs = d.lifts.cars.map((c) => c.rect.map((x) => x / 100));
+    u = cs.reduce((a, r) => a + (r[0] + r[2]) / 2, 0) / cs.length; v = cs.reduce((a, r) => a + (r[1] + r[3]) / 2, 0) / cs.length;
+    const f = d.lifts.cars[0].face, off = 2.0;
+    if (f === 0) u = Math.min(...cs.map((r) => r[0])) - off; else if (f === 1) u = Math.max(...cs.map((r) => r[2])) + off;
+    else if (f === 2) v = Math.min(...cs.map((r) => r[1])) - off; else v = Math.max(...cs.map((r) => r[3])) + off;
   } else { u = d.spawn[0] / 100; v = d.spawn[1] / 100; }
   const s = level.plan ? findStand(ti, k, u, v) : null;
   if (s) { u = s.u; v = s.v; h = s.h; }

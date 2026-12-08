@@ -832,8 +832,15 @@ def entrance_legs(fr, lobby, avoid, self_id):
                     'legs': [{'rect': [cm(x) for x in r1], 'ax': ax, 'dir': sgn}, {'rect': [cm(x) for x in r2], 'ax': 1 - ax, 'dir': s2}]}
     return None
 
+# PR-E: basements (no GLB geometry below the street: CAD storeys, B1 13' and B2 25' below G) and podium floors 1-5 (the GLB
+# parking deck tops P1-P5 from podium.bin; the CAD's 19'/29'/39'/49'/62' do not match the GLB's 7.32 m ground storey)
+BAS_Y = {'B2': round(G_Y - 25 * 0.3048, 3), 'B1': round(G_Y - 13 * 0.3048, 3)}
+POD_Y = [8.08, 12.96, 17.83, 22.71, 27.59]
+
 def levels():
-    out = [{'n': 'G', 'y': G_Y, 'plan': 'gnd', 'top': LOBBY_TOP}]
+    out = [{'n': 'B2', 'y': BAS_Y['B2'], 'plan': 'bas'}, {'n': 'B1', 'y': BAS_Y['B1'], 'plan': 'bas'}]
+    out.append({'n': 'G', 'y': G_Y, 'plan': 'gnd', 'top': LOBBY_TOP})
+    for i, y in enumerate(POD_Y): out.append({'n': 1 + i, 'y': y, 'plan': 'pod'})
     for i in range(14): out.append({'n': 6 + i, 'y': round(TYP0 + i * FH, 3), 'plan': 'typ'})
     out.append({'n': 20, 'y': CONN_Y, 'plan': 'conn'})
     for i in range(15): out.append({'n': 21 + i, 'y': round(UP0 + i * FH, 3), 'plan': 'typ'})
@@ -975,7 +982,7 @@ for t in range(1, 8):
     dist = [math.dist([(st['box'][0] + st['box'][2]) / 200, (st['box'][1] + st['box'][3]) / 200], lc) for st in stairs]
     main = int(np.argmin(dist))
     for i, st in enumerate(stairs):
-        st['from'] = 'G' if i == main else 6
+        st['from'] = 'B2' if i == main else 6   # PR-E: the main stair runs on down through the podium floors to B2
         st['to'] = 'R'
         st['id'] = 'main' if i == main else 'emg'
     # ground lobby: hull of lifts + main stair shaft, padded
@@ -1056,7 +1063,8 @@ for t in range(1, 8):
     cuts = [
         {'id': 'main', 'rect': [cm(x) for x in clip_cut(ms, slab, core_open, STAIR_CUT_INSET)], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
         {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open, STAIR_CUT_INSET)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
-        {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
+        # PR-E: the podium floors 1-5 are interior levels now, so the lobby cut runs up to under the floor-6 slab
+        {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': round(TYP0 - SLAB - 0.05, 3)},
     ]
     cuts += deck_cuts
     for cid, r, span in EXTRA_CUTS.get(tid, ()):
@@ -1072,7 +1080,73 @@ for t in range(1, 8):
     extra_d = {k: [list(x) for x in EXTRA_DOORS.get(tid, {}).get(k, ())] for k in ('typ', 'conn')}
     typ['leaves'] = door_leaves(typ, slab, core_open, stairs, typ['lifts'], extra_d['typ'], typ_d['door_entries_ENT'])
     conn['leaves'] = door_leaves(conn, slab, core_open + (deck_open or []), stairs, conn['lifts'], extra_d['conn'], conn_d['door_entries_ENT'])
-    gnd['leaves'] = door_leaves(gnd, lobby_poly, [], [st for st in stairs if st['from'] == 'G'], gnd['lifts'], [])
+    gnd['leaves'] = door_leaves(gnd, lobby_poly, [], [st for st in stairs if st['id'] == 'main'], gnd['lifts'], [])
+    # ---- PR-E: B2/B1 ('bas', CAD basement1 sheet) and floors 1-5 ('pod', CAD floor03 sheet): the tower core inside the lobby
+    # rect, same pipeline as the ground (extract, doorways, leaves). The DWG core is the same on every podium sheet (lift
+    # centres within 0.1 m). Nothing of the DWG is kept inside the main stair shaft: in T5-T7 the walk's main stair (PR-B)
+    # has no CAD stair below floor 6, so the DWG draws walls / columns where its flights run.
+    msr = shaft_rect(stairs[main])
+    def in_shaft(f):
+        us = [x / 100 for x in f[0::2]]; vs = [x / 100 for x in f[1::2]]
+        return not (max(us) < msr[0] + 0.05 or min(us) > msr[2] - 0.05 or max(vs) < msr[1] + 0.05 or min(vs) > msr[3] - 0.05)
+    core = {}
+    for kind, sheet in (('bas', 'basement1'), ('pod', 'floor03')):
+        d_ = load(t, sheet, fit=t)
+        if sheet not in FIT_PLANS:
+            du_, dv_ = CAD_FIT[tid]; _shift_plan(d_, du_, dv_)
+        pl = extract_plan(d_, lambda p: in_box(p, lobby, -0.05))
+        pl['lifts'] = [list(c) for c in typ['lifts']]
+        for key in ('walls', 'lines', 'doors', 'wins'): pl[key] = [f for f in pl[key] if not in_shaft(f)]
+        pl['cols'] = [c for c in pl['cols'] if not in_shaft(c)]
+        pl['rooms'] = []
+        open_doorways(pl)
+        pl['leaves'] = door_leaves(pl, lobby_poly, [], [st for st in stairs if st['id'] == 'main'], pl['lifts'], [])
+        # reachability inside the core: flood from the main stair landing and the lift fronts
+        Gc, Ac = raster_plan(pl, lobby_poly, []); fill_poly(Gc, Ac, rect_poly(sh), 1)
+        sd = list(seeds_g)
+        for c in pl['lifts']:
+            b = [x / 100 for x in c]
+            sd += [cell(Gc, b[0] - 0.6, (b[1] + b[3]) / 2), cell(Gc, b[2] + 0.6, (b[1] + b[3]) / 2), cell(Gc, (b[0] + b[2]) / 2, b[1] - 0.6), cell(Gc, (b[0] + b[2]) / 2, b[3] + 0.6)]
+        Rc = flood(Ac, sd)
+        core[kind] = (pl, Gc, Ac, Rc)
+    bas, pod = core['bas'][0], core['pod'][0]
+    # floors 1-5: deck exits = runs (>= 1.0 m) of the lobby rect edge with a reachable core cell just inside and a podium.bin
+    # parking-deck layer (level height +-0.25 m, >= 1.9 m head room) just outside; per level (P5 lies inside the solid tower hull)
+    def deck_h(x, z, y):
+        if POD is None: return False
+        ix = int((x - POD['x0']) / POD['cell']); iz = int((z - POD['z0']) / POD['cell'])
+        if ix < 0 or iz < 0 or ix >= POD['nx'] or iz >= POD['nz']: return False
+        c = iz * POD['nx'] + ix
+        return any(abs(POD['H'][i] - y) < 0.25 and POD['C'][i] >= 1.9 for i in range(POD['start'][c], POD['start'][c] + POD['cnt'][c]))
+    _, Gp, Ap, Rp = core['pod']
+    def reach_p(u, v):
+        j, i = cell(Gp, u, v); return 0 <= j < Rp.shape[0] and 0 <= i < Rp.shape[1] and bool(Rp[j, i])
+    exits = {}
+    for li_, y in enumerate(POD_Y):
+        rs = []
+        for ax_, at_, sg_ in ((1, lobby[1], -1), (1, lobby[3], 1), (0, lobby[0], -1), (0, lobby[2], 1)):
+            lo_, hi_ = (lobby[0], lobby[2]) if ax_ == 1 else (lobby[1], lobby[3])
+            run = []
+            for q in list(np.arange(lo_ + 0.1, hi_ - 0.05, 0.1)) + [None]:
+                ok = False
+                if q is not None:
+                    ui, vi = (q, at_ - sg_ * 0.3) if ax_ == 1 else (at_ - sg_ * 0.3, q)
+                    uo, vo = (q, at_ + sg_ * 0.45) if ax_ == 1 else (at_ + sg_ * 0.45, q)
+                    ok = reach_p(ui, vi) and deck_h(*to_web(fr, uo, vo), y) and deck_h(*to_web(fr, (uo + ui) / 2 if ax_ == 0 else uo, (vo + vi) / 2 if ax_ == 1 else vo), y)
+                if ok: run.append(q)
+                elif run:
+                    if run[-1] - run[0] >= 1.0:
+                        a_, b_ = run[0] - 0.05, run[-1] + 0.05
+                        r_ = [a_, min(at_, at_ - sg_ * 0.4), b_, max(at_, at_ - sg_ * 0.4)] if ax_ == 1 else [min(at_, at_ - sg_ * 0.4), a_, max(at_, at_ - sg_ * 0.4), b_]
+                        r_ = [min(r_[0], r_[2]), min(r_[1], r_[3]), max(r_[0], r_[2]), max(r_[1], r_[3])]
+                        if ax_ == 1: r_[1], r_[3] = (at_ - 0.4, at_ + 0.6) if sg_ > 0 else (at_ - 0.6, at_ + 0.4)
+                        else: r_[0], r_[2] = (at_ - 0.4, at_ + 0.6) if sg_ > 0 else (at_ - 0.6, at_ + 0.4)
+                        rs.append([cm(x) for x in r_] + [ax_, sg_])
+                    run = []
+        exits[str(1 + li_)] = rs
+    pod['exits'] = exits
+    pr_e = {k: {'reach_m2': round(float(core[k][3].sum()) * CELL * CELL, 1), 'open_m2': round(float((core[k][2] == 0).sum()) * CELL * CELL, 1)} for k in core}
+    pr_e['exits'] = {k: len(v) for k, v in exits.items()}
     leaf_report = {k: [x[2] if x else None for x in p['leaves']] for k, p in (('typ', typ), ('conn', conn), ('gnd', gnd))}
     # PR-5: lift cars. The shaft is the DWG lift box of the typical plan (the core runs straight through every level; the ground
     # plan uses the same boxes), the door face is lift_face. 'cargo' where the DWG labels the box (or the nearest lift label to it)
@@ -1119,7 +1193,7 @@ for t in range(1, 8):
         'consts': {'slab': SLAB, 'lobbyTop': LOBBY_TOP, 'passTop': PASS_TOP, 'riser': 0.1524},
         'levels': levels(),
         'slab': flat(slab),
-        'plans': {'typ': typ, 'conn': conn, 'gnd': gnd},
+        'plans': {'typ': typ, 'conn': conn, 'gnd': gnd, 'bas': bas, 'pod': pod},
         'lobby': lobby_cm,
         'open': [[cm(x) for x in r] for r in core_open],
         'entry': ent_p,
@@ -1132,7 +1206,7 @@ for t in range(1, 8):
     open(f'{OUT}/{tid}.json', 'w').write(s)
     np.save(f'{GEN}/_gnd_{tid}.npy', np.where(Rg == 1, 2, Ag)); json.dump({'G': Gg}, open(f'{GEN}/_gnd_{tid}.json', 'w'))
     report[tid] = {'bytes': len(s), 'gnd_src': gnd_src, 'stairs': [st['debug'] | {'enter': st['enter'], 'dA': st['dA'], 'dB': st['dB'], 'id': st['id']} for st in stairs],
-                   'entry': ent_p,
+                   'entry': ent_p, 'prE': pr_e,
         'spawn': spawn, 'lifts': [c['kind'] for c in cars], 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins']), 'leaves': leaf_report}
     np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
     np.save(f'{GEN}/_reach_{tid}.npy', R)
