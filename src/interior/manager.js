@@ -6,6 +6,7 @@ import { TowerInterior, webToLocal } from './tower.js';
 import { PASSAGE, APRON, entryLegs, apronRect, cmRect } from './raster.js';
 import { cellVal, passageInfo, passageS, standAt, stairLevel } from './collide.js';
 import { doorCutMatrices } from '../walk/podium.js';
+import { stairAt, stairRamp, treadAt } from './stairs.js';
 
 // Lazy loading, residency and drawing of tower interiors for Walk mode.
 // A tower loads when the walker comes within LOAD_DIST of its plan hull, builds on idle time,
@@ -60,6 +61,9 @@ export class InteriorManager {
     this.in = null;   // TowerInterior the walker is inside (ground lobby, street passage or an upper level), or null on the street
     this.stairK = -1; // lower level index of the flight the walker is on, -1 off the stairs
     this.stairs = false;
+    this.rampH = NaN;  // smooth eye-support height in a stair shaft (stairs.js stairRamp), NaN elsewhere
+    this.rampAt = NaN; // pos.h it was computed for (walk.js ignores a stale value after a teleport)
+    this.stairT = 0;   // tread going under the walker on a flight (footstep cadence)
     this.bridge = null; // Connect-floor bridge deck the walker is on, or null
     this.decks = [];
     this.doorCuts = doorCutMatrices();
@@ -182,9 +186,12 @@ export class InteriorManager {
       if (this.step(pos, pos.x, pos.z + sz, ground)) continue;
       break;
     }
+    this.rampH = NaN;
     if (this.in) {
       const q = webToLocal(this.in.data.frame, pos.x, pos.z);
       this.stairK = stairLevel(this.in, q.u, q.v, pos.h);
+      const sp = stairAt(this.in.data, q.u, q.v, pos.h);
+      if (sp) { this.rampH = stairRamp(sp, pos.h); this.rampAt = pos.h; this.stairT = treadAt(sp, pos.h); }
     } else this.stairK = -1;
     this.stairs = this.stairK >= 0;
     return blocked;
@@ -320,7 +327,7 @@ export class InteriorManager {
 
   setVisible(on) {
     this.root.visible = on;
-    if (!on) { CUT.uCutN.value = 0; this.cutId = null; this.in = null; this.bridge = null; this.stairK = -1; this.stairs = false; }
+    if (!on) { CUT.uCutN.value = 0; this.cutId = null; this.in = null; this.bridge = null; this.stairK = -1; this.stairs = false; this.rampH = NaN; }
     else this.updateCut(true);
     this.host.requestRender();
   }

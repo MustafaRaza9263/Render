@@ -40,10 +40,10 @@ const AMBIENT_IN = 0.9; // ambient light under the podium decks and inside the t
 const HINT_MS = 5000;
 const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
-const EYE_STAIR = 7;   // 1/s, eye follows the treads on a flight (one smooth ramp instead of a step per riser)
+const EYE_STAIR = 14;  // 1/s, eye follows the stair ramp (interior.rampH: the pitch line, continuous over the risers)
 const BOB_AMP = 0.02;  // m at walking pace
-const STAIR_SPEED_K = 0.6;  // horizontal speed on a flight of stairs
-const STAIR_BOB_K = 0.6;    // head bob on a flight of stairs (the treads already move the eye)
+const STAIR_SPEED_K = 0.45; // horizontal speed on a flight of stairs (0.72 m/s walking: ~2.6 treads a second)
+const STAIR_BOB_K = 0.85;   // head bob on a flight of stairs, one bob per tread (the ramp itself is smooth)
 const BOB_STRIDE = 0.75; // m per step
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
@@ -176,7 +176,7 @@ export class WalkMode {
   /** True while frames are still needed even if the camera did not change this frame. */
   get busy() {
     return !!this.flight || this.keys.size > 0 || this.stick.x !== 0 || this.stick.y !== 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
-      || this.air || Math.abs(this.bodyY - this.pos.h) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
+      || this.air || Math.abs(this.bodyY - (this.bodyTarget ?? this.pos.h)) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
       || Math.abs(this.dip) > 0.001 || this.bobAmp > 0.001 || Math.abs(this.camera.fov - this.fovTarget()) > 0.05
       || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01;
   }
@@ -388,7 +388,7 @@ export class WalkMode {
       this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = h === h ? h : SPAWN.ground;
     }
     this.eyeY = this.pos.h + EYE;
-    this.bodyY = this.pos.h; this.vy = 0; this.air = false; this.eyeH = EYE; this.dip = 0; this.dipV = 0;
+    this.bodyY = this.pos.h; this.bodyTarget = this.pos.h; this.vy = 0; this.air = false; this.eyeH = EYE; this.dip = 0; this.dipV = 0;
     this.setCrouch(false);
     this.lastGood = { x: this.pos.x, z: this.pos.z, h: this.pos.h, in: this.interior.in };
     this.bobAmp = 0;
@@ -540,7 +540,10 @@ export class WalkMode {
    */
   stepEye(dt) {
     const ground = this.pos.h;
-    const onStairs = !!(this.interior && this.interior.stairs);
+    const it = this.interior;
+    const onStairs = !!(it && it.stairs);
+    // in a stair shaft the feet follow the smooth pitch line, not the risers (same step under the walker only)
+    const ramp = it && it.rampH === it.rampH && Math.abs(it.rampAt - ground) < 0.01 && Math.abs(it.rampH - ground) < 0.2 ? it.rampH : NaN;
     if (this.jumpReq) {
       this.jumpReq = false;
       if (!this.air && !this.crouch && !this.paused) { this.air = true; this.vy = JUMP_V; }
@@ -560,10 +563,12 @@ export class WalkMode {
         }
       }
     } else {
-      const d = ground - this.bodyY;
-      const rate = onStairs ? EYE_STAIR : d > 0 ? EYE_RISE : EYE_FALL;
+      const target = ramp === ramp ? ramp : ground;
+      this.bodyTarget = target;
+      const d = target - this.bodyY;
+      const rate = ramp === ramp && ramp !== ground ? EYE_STAIR : onStairs ? EYE_STAIR : d > 0 ? EYE_RISE : EYE_FALL;
       this.bodyY += d * (1 - Math.exp(-rate * dt));
-      if (Math.abs(d) < 0.002) this.bodyY = ground;
+      if (Math.abs(d) < 0.002) this.bodyY = target;
     }
     const eyeT = this.crouch ? EYE_CROUCH : EYE;
     this.eyeH += (eyeT - this.eyeH) * (1 - Math.exp(-10 * dt));
@@ -578,7 +583,8 @@ export class WalkMode {
     const speed = Math.hypot(this.vx, this.vz);
     if (!this.air && speed > 0.2) {
       const before = this.bobPhase;
-      this.bobPhase += (2 * Math.PI * Math.min(speed / BOB_STRIDE, 2.6) / 2) * dt;
+      const stride = onStairs && it.stairT > 0.15 ? it.stairT : BOB_STRIDE;   // on a flight: one step per tread
+      this.bobPhase += (2 * Math.PI * Math.min(speed / stride, 2.6) / 2) * dt;
       if (Math.floor(before / Math.PI) !== Math.floor(this.bobPhase / Math.PI)) this.steps.step(this.stepKind(), speed / WALK_SPEED * (this.crouch ? 0.5 : 0.8));
       if (this.settings.bob) {
         const k = onStairs ? STAIR_BOB_K : this.crouch ? 0.6 : 1;
