@@ -89,6 +89,8 @@ export function standAt(ti, k, u, v, fromH) {
     h = floorAt(ti, k, u, v);
     if (h !== h || Math.abs(h - fromH) > STEP_MAX) return NaN;
   }
+  // PR-4: a door leaf that is not fully open blocks the body
+  if (ti.doorBlocks && ti.doorBlocks(kk, u, v, RADIUS_IN)) return NaN;
   for (const [px, pz] of PROBES) {
     const pu = u + px * RADIUS_IN, pv = v + pz * RADIUS_IN;
     const pp = stairAt(d, pu, pv, h);

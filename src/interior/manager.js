@@ -4,7 +4,8 @@ import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
 import { PASSAGE, APRON, entryLegs, apronRect, cmRect } from './raster.js';
-import { cellVal, passageInfo, passageS, standAt, stairLevel } from './collide.js';
+import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, RADIUS_IN } from './collide.js';
+import { SHAFT } from './raster.js';
 import { doorCutMatrices } from '../walk/podium.js';
 import { stairAt, stairRamp, treadAt } from './stairs.js';
 
@@ -67,6 +68,7 @@ export class InteriorManager {
     this.bridge = null; // Connect-floor bridge deck the walker is on, or null
     this.decks = [];
     this.doorCuts = doorCutMatrices();
+    this.groundRef = null; // walk.js ground (createGround), for the door nudge (move() hands street exits to it)
     // Entrance passages of every tower, so a street walker cannot walk into one before that tower has been built.
     this.gates = [];
     for (const id of TOWER_IDS) {
@@ -151,8 +153,63 @@ export class InteriorManager {
       }
       changed = this.updateCut() || changed;
     }
+    if (this.stepDoors(pos, dt)) changed = true;
     for (const r of this.towers.values()) if (r.ti && r.ti.showAround(pos.h)) changed = true;
     return changed;
+  }
+
+  /** PR-4: advance the moving door leaves of the built towers (the walker's body stops a leaf). True when one moved. */
+  stepDoors(pos, dt) {
+    let moved = false;
+    for (const r of this.towers.values()) {
+      const ti = r.ti;
+      if (!ti || !ti.doorsBusy) continue;
+      let body = null;
+      if (ti === this.in) {
+        const q = webToLocal(ti.data.frame, pos.x, pos.z);
+        body = { k: ti.levelIndexAt(pos.h), u: q.u, v: q.v, r: RADIUS_IN };
+      }
+      if (ti.stepDoors(dt, body)) moved = true;
+      if (body && ti.push) {
+        // a swinging leaf nudges the walker out of its way (collision-checked; where they cannot move the leaf waits)
+        const a = THREE.MathUtils.degToRad(ti.data.frame.a), c = Math.cos(a), s = Math.sin(a);
+        const [du, dv] = ti.push;
+        if (this.groundRef) { this.move(pos, du * c - dv * s, du * s + dv * c, this.groundRef); moved = true; }
+      }
+    }
+    return moved;
+  }
+
+  get doorsBusy() {
+    for (const r of this.towers.values()) if (r.ti && r.ti.doorsBusy) return true;
+    return false;
+  }
+
+  /**
+   * PR-4: the door leaf in front of the walker inside a tower (within 1.8 m, in view, nothing but floor in between):
+   * { ti, pd, dr, li, d } or null. yaw = walk.js yaw (forward = (-sin yaw, -cos yaw) in web XZ).
+   */
+  doorFocus(pos, yaw) {
+    const ti = this.in;
+    if (!ti || this.stairK >= 0) return null;
+    const k = ti.levelIndexAt(pos.h);
+    const pd = ti.doorsAt(k);
+    if (!pd || !pd.defs.length) return null;
+    const fr = ti.data.frame;
+    const q = webToLocal(fr, pos.x, pos.z);
+    const a = THREE.MathUtils.degToRad(fr.a), c = Math.cos(a), s = Math.sin(a);
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const grid = ti.plans[ti.data.levels[k].plan].grid;
+    const clear = (u0, v0, u1, v1) => {
+      const L = Math.hypot(u1 - u0, v1 - v0);
+      for (let d = 0.1; d < L - 0.35; d += 0.1) {
+        const cv = cellVal(grid, u0 + ((u1 - u0) * d) / L, v0 + ((v1 - v0) * d) / L);
+        if (!walkable(cv) && cv !== SHAFT) return false;
+      }
+      return true;
+    };
+    const hit = pd.focus(k, q.u, q.v, fx * c + fz * s, -fx * s + fz * c, clear);
+    return hit ? { ti, pd, ...hit } : null;
   }
 
   /**

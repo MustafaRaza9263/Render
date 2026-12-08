@@ -82,7 +82,9 @@ export function createGround(cityOn) {
     return h;
   }
   /** Ground height if a body can stand at (x, z) coming from (fx, fz) at ground fromH; NaN otherwise. */
+  let blocker = null;   // PR-4: (x, z, h, r) -> true where a door leaf stands (podium-doors.js)
   function standAt(x, z, fromH, fx, fz) {
+    if (blocker && blocker(x, z, fromH, crouch ? RADIUS_CROUCH : RADIUS)) return NaN;
     if (podDecides(x, z, fromH)) return podStand(x, z, fromH);
     const c = cellAt(x, z);
     if (!open(c)) return NaN;
@@ -144,6 +146,7 @@ export function createGround(cityOn) {
   function setPodium(p) { pod = p; }
   function setCrouch(on) { crouch = !!on; }
   return {
+    setBlocker(fn) { blocker = fn; },
     heightAt, standAt, move, headroom, surface, setCity, setPodium, setCrouch,
     get podium() { return pod; }, podiumCell: (x, z) => (pod ? podiumCell(pod, x, z) : -1),
     grid: g, height, flags, BLOCKED, INSIDE,
