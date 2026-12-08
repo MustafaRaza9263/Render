@@ -4,7 +4,7 @@ import { nightLevel } from './surface.js';
 import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
-import { PASSAGE, APRON, entryLegs, apronRect, cmRect, gIndex } from './raster.js';
+import { PASSAGE, APRON, entryLegs, apronRect, cmRect, gIndex, lobbyRects } from './raster.js';
 import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, inExit, RADIUS_IN } from './collide.js';
 import { SHAFT } from './raster.js';
 import { doorCutMatrices } from '../walk/podium.js';
@@ -454,14 +454,16 @@ export class InteriorManager {
       const ti = r.ti;
       // PR-E: on a parking deck (floors 1-5) the tower core (lobby rect) is the interior's: in only through a deck exit
       if (ti && ti.ready && pos.h > 3 && pos.h < ti.data.consts.lobbyTop + 24) {
-        const q = webToLocal(ti.data.frame, nx, nz), Lr = cmRect(ti.data.lobby), M = 0.7;
-        if (q.u > Lr[0] - M && q.u < Lr[2] + M && q.v > Lr[1] - M && q.v < Lr[3] + M) {
+        // (the lobby rect and the emergency stair region)
+        const q = webToLocal(ti.data.frame, nx, nz), Rs = ti._podRects || (ti._podRects = lobbyRects(ti.data, 'pod')), M = 0.7;
+        const inR = (m) => Rs.some((Lr) => q.u > Lr[0] - m && q.u < Lr[2] + m && q.v > Lr[1] - m && q.v < Lr[3] + m);
+        if (inR(M)) {
           const k = ti.levelIndexAt(pos.h), lv = ti.data.levels[k];
           if (lv.plan === 'pod' && Math.abs(lv.y - pos.h) < 0.4) {
             if (inExit(ti.data, lv.n, q.u, q.v)) {
               const h = standAt(ti, k, q.u, q.v, lv.y);
               if (h === h) { this.in = ti; pos.x = nx; pos.z = nz; pos.h = h; return true; }
-            } else if (q.u > Lr[0] && q.u < Lr[2] && q.v > Lr[1] && q.v < Lr[3]) return false;
+            } else if (inR(0)) return false;
           }
         }
       }

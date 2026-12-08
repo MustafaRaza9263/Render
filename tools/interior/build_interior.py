@@ -333,7 +333,10 @@ def seg_rect(a, b, t):
 def raster_plan(plan, slab, extra_open=None):
     """1 = blocked, 0 = open. Slab outline (metres) limits the open area."""
     pts = np.asarray(slab)
-    G = grid_for([pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()])
+    bb = [pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()]
+    if plan.get('xr'):   # PR-E: the lobby-kind plans' extra region rects (emg stair, basement corridor) widen the grid
+        for r in extra_open or []: bb = [min(bb[0], r[0]), min(bb[1], r[1]), max(bb[2], r[2]), max(bb[3], r[3])]
+    G = grid_for(bb)
     A = np.ones((G['nv'], G['nu']), np.uint8)
     fill_poly(G, A, slab, 0)
     for r in (extra_open or []): fill_poly(G, A, rect_poly(r), 0)
@@ -834,6 +837,8 @@ def entrance_legs(fr, lobby, avoid, self_id):
 
 # PR-E: basements (no GLB geometry below the street: CAD storeys, B1 13' and B2 25' below G) and podium floors 1-5 (the GLB
 # parking deck tops P1-P5 from podium.bin; the CAD's 19'/29'/39'/49'/62' do not match the GLB's 7.32 m ground storey)
+EMG_TO_B2 = ('T1', 'T2')
+EMG_PAD, EMG_LAND = 0.15, 1.6    # PR-E emg region below floor 6: shaft rect + this round it, + EMG_LAND on its floor-landing end
 BAS_Y = {'B2': round(G_Y - 25 * 0.3048, 3), 'B1': round(G_Y - 13 * 0.3048, 3)}
 POD_Y = [8.08, 12.96, 17.83, 22.71, 27.59]
 
@@ -982,7 +987,9 @@ for t in range(1, 8):
     dist = [math.dist([(st['box'][0] + st['box'][2]) / 200, (st['box'][1] + st['box'][3]) / 200], lc) for st in stairs]
     main = int(np.argmin(dist))
     for i, st in enumerate(stairs):
-        st['from'] = 'B2' if i == main else 6   # PR-E: the main stair runs on down through the podium floors to B2
+        # PR-E: the main stair runs on down through the podium floors to B2; the emergency stair to G, and on to B2 where the
+        # CAD has it on the basement / podium sheets in the same shaft (T1, T2: PR-E-NOTES.md stair table)
+        st['from'] = 'B2' if i == main or tid in EMG_TO_B2 else 'G'
         st['to'] = 'R'
         st['id'] = 'main' if i == main else 'emg'
     # ground lobby: hull of lifts + main stair shaft, padded
@@ -1086,27 +1093,64 @@ for t in range(1, 8):
     # centres within 0.1 m). Nothing of the DWG is kept inside the main stair shaft: in T5-T7 the walk's main stair (PR-B)
     # has no CAD stair below floor 6, so the DWG draws walls / columns where its flights run.
     msr = shaft_rect(stairs[main])
-    def in_shaft(f):
+    # PR-E leftover: the emergency stair below floor 6 gets its own region (extra lobby rect `xr` of the lobby-kind plans): the
+    # shaft + EMG_PAD, + EMG_LAND on the floor-landing end. On B2/B1 (T1/T2 only) a corridor joins it to the core when the
+    # two are apart (no GLB below the street); on G..5 it stands alone (floors 1-4 open onto the parking deck through exits).
+    est = stairs[1 - main]; esr = shaft_rect(est); eax = est['ax']
+    ebox = [esr[0] - EMG_PAD, esr[1] - EMG_PAD, esr[2] + EMG_PAD, esr[3] + EMG_PAD]
+    if est['enter'] < 0: ebox[eax] = esr[eax] - EMG_LAND
+    else: ebox[2 + eax] = esr[2 + eax] + EMG_LAND
+    eland = [(esr[0] + esr[2]) / 2, (esr[1] + esr[3]) / 2]; eland[eax] = (esr[eax] - 0.7) if est['enter'] < 0 else (esr[2 + eax] + 0.7)
+    def overlaps(a, b): return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+    xr = {'gnd': [ebox], 'pod': [ebox], 'bas': [ebox] if tid in EMG_TO_B2 else []}
+    if tid in EMG_TO_B2 and not overlaps(ebox, lobby):
+        # corridor along the separating axis, across the overlap of the two cross ranges (at least 1.4 m wide)
+        sep = 0 if (ebox[2] < lobby[0] or ebox[0] > lobby[2]) else 1; c = 1 - sep
+        lo_, hi_ = max(ebox[c], lobby[c]), min(ebox[2 + c], lobby[2 + c])
+        if hi_ - lo_ < 1.4: mid = (lo_ + hi_) / 2; lo_, hi_ = mid - 0.7, mid + 0.7
+        cor = [0, 0, 0, 0]; cor[c], cor[2 + c] = lo_, hi_
+        cor[sep], cor[2 + sep] = (ebox[2 + sep] - 0.05, lobby[sep] + 0.05) if ebox[2 + sep] < lobby[sep] else (lobby[2 + sep] - 0.05, ebox[sep] + 0.05)
+        xr['bas'].append(cor)
+    def in_shaft(f, r=msr):
         us = [x / 100 for x in f[0::2]]; vs = [x / 100 for x in f[1::2]]
-        return not (max(us) < msr[0] + 0.05 or min(us) > msr[2] - 0.05 or max(vs) < msr[1] + 0.05 or min(vs) > msr[3] - 0.05)
-    core = {}
+        return not (max(us) < r[0] + 0.05 or min(us) > r[2] - 0.05 or max(vs) < r[1] + 0.05 or min(vs) > r[3] - 0.05)
+    def in_region(p, kind): return in_box(p, lobby, -0.05) or any(in_box(p, r, -0.05) for r in xr[kind])
+    # the ground plan gains the emg region (the ground sheet inside it, nothing in the emg shaft) and its GLB cut box
+    gx = extract_plan(gnd_d, lambda p: in_box(p, ebox, -0.05) and not in_box(p, lobby, -0.05), mirror_u=(t == 4))
+    # (T3-T7: the CAD has no emergency stair below floor 6, so nothing of the DWG is kept in the whole region)
+    gdrop = esr if tid in EMG_TO_B2 else ebox
+    for key in ('walls', 'lines', 'doors', 'wins'): gnd[key] = [f for f in gnd[key] + gx[key] if not in_shaft(f, gdrop)]
+    gnd['cols'] = [c for c in gnd['cols'] + gx['cols'] if not in_shaft(c, gdrop)]
+    gnd['xr'] = [[cm(x) for x in ebox]]
+    gnd['leaves'] = door_leaves(gnd, lobby_poly, [ebox], stairs, gnd['lifts'], [])
+    cuts.append({'id': 'emgx', 'rect': [cm(x) for x in ebox], 'y0': 0.3, 'y1': round(TYP0 - SLAB - 0.05, 3)})
+    core = {}; pr_emg = {}
     for kind, sheet in (('bas', 'basement1'), ('pod', 'floor03')):
         d_ = load(t, sheet, fit=t)
         if sheet not in FIT_PLANS:
             du_, dv_ = CAD_FIT[tid]; _shift_plan(d_, du_, dv_)
-        pl = extract_plan(d_, lambda p: in_box(p, lobby, -0.05))
+        pl = extract_plan(d_, lambda p, kind=kind: in_region(p, kind))
         pl['lifts'] = [list(c) for c in typ['lifts']]
-        for key in ('walls', 'lines', 'doors', 'wins'): pl[key] = [f for f in pl[key] if not in_shaft(f)]
-        pl['cols'] = [c for c in pl['cols'] if not in_shaft(c)]
+        emg_here = bool(xr[kind])
+        drop = [msr] + ([esr if tid in EMG_TO_B2 else ebox] if emg_here else []) + xr[kind][1:]
+        for key in ('walls', 'lines', 'doors', 'wins'): pl[key] = [f for f in pl[key] if not any(in_shaft(f, r) for r in drop)]
+        pl['cols'] = [c for c in pl['cols'] if not any(in_shaft(c, r) for r in drop)]
         pl['rooms'] = []
+        if xr[kind]: pl['xr'] = [[cm(x) for x in r] for r in xr[kind]]
         open_doorways(pl)
-        pl['leaves'] = door_leaves(pl, lobby_poly, [], [st for st in stairs if st['id'] == 'main'], pl['lifts'], [])
-        # reachability inside the core: flood from the main stair landing and the lift fronts
-        Gc, Ac = raster_plan(pl, lobby_poly, []); fill_poly(Gc, Ac, rect_poly(sh), 1)
+        st_here = [st for st in stairs if st['id'] == 'main' or (emg_here and st['id'] == 'emg')]
+        pl['leaves'] = door_leaves(pl, lobby_poly, xr[kind], st_here, pl['lifts'], [])
+        # reachability inside the core: flood from the main stair landing and the lift fronts (+ the emg landing)
+        Gc, Ac = raster_plan(pl, lobby_poly, xr[kind]); fill_poly(Gc, Ac, rect_poly(sh), 1)
+        if emg_here: fill_poly(Gc, Ac, rect_poly(esr), 1)
         sd = list(seeds_g)
         for c in pl['lifts']:
             b = [x / 100 for x in c]
             sd += [cell(Gc, b[0] - 0.6, (b[1] + b[3]) / 2), cell(Gc, b[2] + 0.6, (b[1] + b[3]) / 2), cell(Gc, (b[0] + b[2]) / 2, b[1] - 0.6), cell(Gc, (b[0] + b[2]) / 2, b[3] + 0.6)]
+        Rc0 = flood(Ac, sd)
+        if emg_here:
+            je, ie = cell(Gc, *eland); pr_emg[kind] = bool(0 <= je < Rc0.shape[0] and 0 <= ie < Rc0.shape[1] and Rc0[je, ie])
+            sd += [cell(Gc, eland[0] + du, eland[1] + dv) for du in (-0.3, 0, 0.3) for dv in (-0.3, 0, 0.3)]
         Rc = flood(Ac, sd)
         core[kind] = (pl, Gc, Ac, Rc)
     bas, pod = core['bas'][0], core['pod'][0]
@@ -1122,17 +1166,20 @@ for t in range(1, 8):
     def reach_p(u, v):
         j, i = cell(Gp, u, v); return 0 <= j < Rp.shape[0] and 0 <= i < Rp.shape[1] and bool(Rp[j, i])
     exits = {}
+    regs = [lobby] + xr['pod']
+    def in_regs(u, v): return any(r[0] < u < r[2] and r[1] < v < r[3] for r in regs)
     for li_, y in enumerate(POD_Y):
         rs = []
-        for ax_, at_, sg_ in ((1, lobby[1], -1), (1, lobby[3], 1), (0, lobby[0], -1), (0, lobby[2], 1)):
-            lo_, hi_ = (lobby[0], lobby[2]) if ax_ == 1 else (lobby[1], lobby[3])
+        for rg in regs:
+          for ax_, at_, sg_ in ((1, rg[1], -1), (1, rg[3], 1), (0, rg[0], -1), (0, rg[2], 1)):
+            lo_, hi_ = (rg[0], rg[2]) if ax_ == 1 else (rg[1], rg[3])
             run = []
             for q in list(np.arange(lo_ + 0.1, hi_ - 0.05, 0.1)) + [None]:
                 ok = False
                 if q is not None:
                     ui, vi = (q, at_ - sg_ * 0.3) if ax_ == 1 else (at_ - sg_ * 0.3, q)
                     uo, vo = (q, at_ + sg_ * 0.45) if ax_ == 1 else (at_ + sg_ * 0.45, q)
-                    ok = reach_p(ui, vi) and deck_h(*to_web(fr, uo, vo), y) and deck_h(*to_web(fr, (uo + ui) / 2 if ax_ == 0 else uo, (vo + vi) / 2 if ax_ == 1 else vo), y)
+                    ok = reach_p(ui, vi) and not in_regs(uo, vo) and deck_h(*to_web(fr, uo, vo), y) and deck_h(*to_web(fr, (uo + ui) / 2 if ax_ == 0 else uo, (vo + vi) / 2 if ax_ == 1 else vo), y)
                 if ok: run.append(q)
                 elif run:
                     if run[-1] - run[0] >= 1.0:
@@ -1147,6 +1194,7 @@ for t in range(1, 8):
     pod['exits'] = exits
     pr_e = {k: {'reach_m2': round(float(core[k][3].sum()) * CELL * CELL, 1), 'open_m2': round(float((core[k][2] == 0).sum()) * CELL * CELL, 1)} for k in core}
     pr_e['exits'] = {k: len(v) for k, v in exits.items()}
+    pr_e['emg_joined'] = pr_emg
     leaf_report = {k: [x[2] if x else None for x in p['leaves']] for k, p in (('typ', typ), ('conn', conn), ('gnd', gnd))}
     # PR-5: lift cars. The shaft is the DWG lift box of the typical plan (the core runs straight through every level; the ground
     # plan uses the same boxes), the door face is lift_face. 'cargo' where the DWG labels the box (or the nearest lift label to it)

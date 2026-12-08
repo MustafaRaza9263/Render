@@ -65,6 +65,16 @@ export const LOBBY_KINDS = new Set(['gnd', 'bas', 'pod']);
 /** PR-E: index of level G (the basements come first). */
 export const gIndex = (data) => (data._gi !== undefined ? data._gi : (data._gi = Math.max(0, data.levels.findIndex((l) => l.n === 'G'))));
 export const cmRect = (r) => [r[0] * M, r[1] * M, r[2] * M, r[3] * M];
+/** PR-E: region rects (metres) of a lobby-kind plan: the lobby rect, then plan.xr (emergency stair region, basement corridor). */
+export function lobbyRects(data, kind) {
+  const p = data.plans[kind];
+  return [cmRect(data.lobby)].concat(p && p.xr ? p.xr.map(cmRect) : []);
+}
+/** PR-E: the region rect whose edge a deck-exit strip [u0, v0, u1, v1 (cm), ax, sgn] straddles (metres), or the lobby rect. */
+export function exitRect(rects, x) {
+  const m = cmRect(x), ax = x[4] === 1 ? 1 : 0, sg = x[5];
+  return rects.find((r) => { const at = sg > 0 ? r[2 + ax] : r[ax]; return m[ax] < at && m[2 + ax] > at; }) || rects[0];
+}
 export const cmPts = (f) => f.map((x) => x * M);
 
 /** Stair shaft rectangle (metres): tread box extended by the floor landing (dA) and the mid landing (dB). */
@@ -165,13 +175,14 @@ export function rasterPlan(data, kind) {
   const plan = data.plans[kind];
   const slab = cmPts(data.slab);
   const lobby = cmRect(data.lobby);
+  const regs = LOBBY_KINDS.has(kind) ? lobbyRects(data, kind) : [lobby];
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
   const grow = (u, v) => { if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; };
   const legs = kind === 'gnd' ? entryLegs(data) : [];
   const opens = plan.open ? data.open.concat(plan.open) : data.open;
   const lk = LOBBY_KINDS.has(kind);
   if (lk) {
-    grow(lobby[0], lobby[1]); grow(lobby[2], lobby[3]);
+    for (const r of regs) { grow(r[0], r[1]); grow(r[2], r[3]); }
     if (plan.exits) for (const r of Object.values(plan.exits).flat()) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
     for (const l of legs) { const m = cmRect(l.rect); grow(m[0], m[1]); grow(m[2], m[3]); }
     if (legs.length) { const m = apronRect(legs[legs.length - 1]); grow(m[0], m[1]); grow(m[2], m[3]); }
@@ -180,7 +191,7 @@ export function rasterPlan(data, kind) {
     for (const r of opens) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
   }
   const g = makeGrid(u0, v0, u1, v1);
-  if (lk) fillRect(g, lobby, OPEN);
+  if (lk) for (const r of regs) fillRect(g, r, OPEN);
   else {
     fillPoly(g, slab, OPEN);
     for (const r of opens) fillRect(g, cmRect(r), OPEN);
@@ -203,8 +214,8 @@ export function rasterPlan(data, kind) {
   // whose exit it is, not drawn; the deck / interior hand-over zone)
   if (plan.exits) {
     for (const r of Object.values(plan.exits).flat()) {
-      const m = cmRect(r), ax = r[4] === 1 ? 1 : 0, sg = r[5];   // the part outside the lobby rect only
-      if (sg > 0) m[ax] = Math.max(m[ax], lobby[2 + ax]); else m[2 + ax] = Math.min(m[2 + ax], lobby[ax]);
+      const m = cmRect(r), ax = r[4] === 1 ? 1 : 0, sg = r[5], rg = exitRect(regs, r);   // the part outside its region rect only
+      if (sg > 0) m[ax] = Math.max(m[ax], rg[2 + ax]); else m[2 + ax] = Math.min(m[2 + ax], rg[ax]);
       if (m[2] > m[0] && m[3] > m[1]) fillRect(g, m, APRON);
     }
   }

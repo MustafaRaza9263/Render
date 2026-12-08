@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CELL, LOBBY_KINDS, gIndex, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
+import { CELL, LOBBY_KINDS, gIndex, lobbyRects, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
 import { liftSpecs, liftRect, callPanel, shaftRect, FRONT_T, FRONT_OUT, DOOR_H, SILL_D0, CAR_D0 } from './liftspec.js';
 import { buildHall, hallGrid } from './hall.js';
@@ -123,45 +123,61 @@ function liftShell(s, H, drawn, wall, steel) {
  * Walls round the lobby rect: on the ground with the entrance passage mouth left open (lintel above); PR-E: on the
  * basements / podium floors (exits given) with the parking-deck exits left open (2.4 m, lintel above).
  */
-function lobbyWalls(data, H, out, exits = null) {
-  const [u0, v0, u1, v1] = cmRect(data.lobby);
+function lobbyWalls(data, H, out, exits = null, kind = 'gnd') {
+  // PR-E: the region is the lobby rect plus the plan's extra rects (emergency stair region, basement corridor); each rect
+  // edge is walled where no other region rect covers it
+  const rects = lobbyRects(data, kind);
   const t = LOBBY_T, h = t / 2;
-  // edges: [fixed axis value, along-axis min, max, axis (0 = edge runs along u at fixed v)]
-  const edges = [
-    { ax: 0, at: v0 - h, a: u0 - t, b: u1 + t, sgn: -1 },
-    { ax: 0, at: v1 + h, a: u0 - t, b: u1 + t, sgn: 1 },
-    { ax: 1, at: u0 - h, a: v0, b: v1, sgn: -1 },
-    { ax: 1, at: u1 + h, a: v0, b: v1, sgn: 1 },
-  ];
   let open = Math.min(data.consts.passTop - data.levels[gIndex(data)].y, H - 0.2);   // passage ceiling above the lobby floor
-  const gaps = [];
-  if (exits) {
-    open = Math.min(2.4, H - 0.2);
-    for (const x of exits) {
-      // exit [u0, v0, u1, v1 (cm), ax, sgn]: ax 1 = on an edge at fixed v (that edge runs along u)
-      const r = cmRect(x);
-      gaps.push(x[4] === 1 ? { ax: 0, sgn: x[5], a: r[0], b: r[2] } : { ax: 1, sgn: x[5], a: r[1], b: r[3] });
-    }
-  } else if (data.entry) {
-    const e = cmRect(data.entry.rect);
-    // passage along u (ax 0) meets an edge at fixed u; along v meets an edge at fixed v
-    gaps.push(data.entry.ax === 0
-      ? { ax: 1, sgn: data.entry.dir, a: e[1], b: e[3] }
-      : { ax: 0, sgn: data.entry.dir, a: e[0], b: e[2] });
-  }
+  if (exits) open = Math.min(2.4, H - 0.2);
   const seg = (ed, a, b, y0, y1) => {
     if (b - a < 0.01) return;
     out.push(ed.ax === 0 ? segBox(a, ed.at, b, ed.at, t, y0, y1) : segBox(ed.at, a, ed.at, b, t, y0, y1));
   };
-  for (const ed of edges) {
-    // merged gap intervals on this edge
-    const iv = gaps.filter((g) => g.ax === ed.ax && g.sgn === ed.sgn).map((g) => [Math.max(ed.a, g.a), Math.min(ed.b, g.b)]).filter((g) => g[1] > g[0]).sort((x, y) => x[0] - y[0]);
-    const m = [];
-    for (const g of iv) { const l = m[m.length - 1]; if (l && g[0] <= l[1]) l[1] = Math.max(l[1], g[1]); else m.push([...g]); }
-    let c = ed.a;
-    for (const [a, b] of m) { seg(ed, c, a, 0, H); seg(ed, a, b, open, H); c = b; }
-    seg(ed, c, ed.b, 0, H);
-  }
+  rects.forEach((R, ri) => {
+    const [u0, v0, u1, v1] = R;
+    // edges: [fixed axis value (wall centre), raw edge value, along-axis min, max, axis (0 = edge runs along u at fixed v)]
+    const edges = [
+      { ax: 0, at: v0 - h, raw: v0, a: u0 - t, b: u1 + t, sgn: -1 },
+      { ax: 0, at: v1 + h, raw: v1, a: u0 - t, b: u1 + t, sgn: 1 },
+      { ax: 1, at: u0 - h, raw: u0, a: v0, b: v1, sgn: -1 },
+      { ax: 1, at: u1 + h, raw: u1, a: v0, b: v1, sgn: 1 },
+    ];
+    for (const ed of edges) {
+      const gaps = [], solid = [];
+      // parts of the edge inside another region rect: no wall at all
+      rects.forEach((o, oi) => {
+        if (oi === ri) return;
+        const c0 = ed.ax === 0 ? o[1] : o[0], c1 = ed.ax === 0 ? o[3] : o[2];
+        if (c0 < ed.raw - 0.005 && c1 > ed.raw + 0.005) solid.push(ed.ax === 0 ? [o[0] - t, o[2] + t] : [o[1] - t, o[3] + t]);
+      });
+      if (exits) {
+        for (const x of exits) {
+          // exit [u0, v0, u1, v1 (cm), ax, sgn]: ax 1 = on an edge at fixed v (that edge runs along u)
+          if ((x[4] === 1 ? 0 : 1) !== ed.ax || x[5] !== ed.sgn) continue;
+          const r = cmRect(x), c0 = ed.ax === 0 ? r[1] : r[0], c1 = ed.ax === 0 ? r[3] : r[2];
+          if (c0 < ed.raw && c1 > ed.raw) gaps.push(ed.ax === 0 ? [r[0], r[2]] : [r[1], r[3]]);
+        }
+      } else if (ri === 0 && data.entry) {
+        const e = cmRect(data.entry.rect);
+        // passage along u (ax 0) meets an edge at fixed u; along v meets an edge at fixed v
+        if ((data.entry.ax === 0 ? 1 : 0) === ed.ax && data.entry.dir === ed.sgn) gaps.push(data.entry.ax === 0 ? [e[1], e[3]] : [e[0], e[2]]);
+      }
+      // merged intervals: kind 2 = no wall (inside another rect), 1 = opening with a lintel
+      const iv = solid.map((g) => [g[0], g[1], 2]).concat(gaps.map((g) => [g[0], g[1], 1]))
+        .map((g) => [Math.max(ed.a, g[0]), Math.min(ed.b, g[1]), g[2]]).filter((g) => g[1] > g[0]).sort((x, y) => x[0] - y[0]);
+      // sweep: wall where nothing, lintel where only gaps, nothing where solid
+      const cuts = [ed.a, ed.b];
+      for (const g of iv) cuts.push(g[0], g[1]);
+      const xs = [...new Set(cuts)].sort((x, y) => x - y);
+      for (let k = 0; k + 1 < xs.length; k++) {
+        const a = xs[k], b = xs[k + 1], mid = (a + b) / 2;
+        let m = 0;
+        for (const g of iv) if (g[0] <= mid && g[1] >= mid) m = Math.max(m, g[2]);
+        if (m === 0) seg(ed, a, b, 0, H); else if (m === 1) seg(ed, a, b, open, H);
+      }
+    }
+  });
 }
 
 /**
@@ -375,8 +391,8 @@ export function buildPlan(data, kind, grid, decks = []) {
   }
   const floor = [];
   const ceil = [];
-  if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
-  else if (LOBBY_KINDS.has(kind)) lobbyWalls(data, H, wall, plan.exits ? Object.values(plan.exits).flat() : []);
+  if (kind === 'gnd') { lobbyWalls(data, H, wall, null, 'gnd'); passageParts(data, grid, wall, floor, ceil); }
+  else if (LOBBY_KINDS.has(kind)) lobbyWalls(data, H, wall, plan.exits ? Object.values(plan.exits).flat() : [], kind);
   for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) { col.push(rectBox(r, 0, H)); faces.push(rectPts(r)); } }
   for (const sp of liftSpecs(data)) liftShell(sp, H, drawn, wall, doors);
   // PR-6: the common hall gets its own floor and a dropped ceiling (hall.js); the plain floor and ceiling skip its cells
