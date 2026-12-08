@@ -480,6 +480,24 @@ def door_leaves(plan, slab, extra_open, stairs, lifts, extra, ent=()):
     def rest_score(h, t, n, w):
         # wall cells beside the opened leaf (behind the hinge jamb): the leaf folds back against a wall there
         return sum(at(Aopen, h[0] - t[0] * 0.18 + n[0] * s, h[1] - t[1] * 0.18 + n[1] * s) for s in np.arange(0.2, w, 0.1))
+    # PR-6: walking distance (cells) from the lift fronts with every doorway closed
+    from collections import deque
+    LD = np.full(Ac.shape, 1e9); dq = deque()
+    for j, i in seeds:
+        if 0 <= j < Ac.shape[0] and 0 <= i < Ac.shape[1] and Ac[j, i] == 0 and LD[j, i] > 0: LD[j, i] = 0; dq.append((j, i))
+    while dq:
+        j, i = dq.popleft()
+        for dj, dk in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            a, b = j + dj, i + dk
+            if 0 <= a < Ac.shape[0] and 0 <= b < Ac.shape[1] and Ac[a, b] == 0 and LD[a, b] > LD[j, i] + 1: LD[a, b] = LD[j, i] + 1; dq.append((a, b))
+    def lift_d(u, v):
+        best = 1e9
+        for r in (0, 0.1, 0.2, 0.3):
+            for du, dv in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r)):
+                j, i = cell(G, u + du, v + dv)
+                if 0 <= j < LD.shape[0] and 0 <= i < LD.shape[1]: best = min(best, LD[j, i])
+            if best < 1e9: return best
+        return best
     ent_door = set()
     mids = [((d[0] + d[2]) / 200, (d[1] + d[3]) / 200) for d in plan['doors']]
     for e in ent:
@@ -500,6 +518,10 @@ def door_leaves(plan, slab, extra_open, stairs, lifts, extra, ent=()):
         if di in ent_door:
             typ = 'entry'
             if (rp in corr) != (rn in corr): side = -1 if rp in corr else 1
+            elif rp in corr and rn in corr and min(lift_d(*P), lift_d(*N)) < 1e8:
+                # PR-6: the lobby flood leaked into the flat, so both sides are lobby region: the corridor side is the one the
+                # walk from the lift fronts reaches first (the flat side only through the leak)
+                side = -1 if lift_d(*P) < lift_d(*N) else 1
             else: side = 1 if (area[rp] if rp else 0) >= (area[rn] if rn else 0) else -1   # into the flat (the larger side)
         elif near_shaft(*P) or near_shaft(*N):
             typ = 'stair'; side = 1 if near_shaft(*P) and not near_shaft(*N) else -1 if near_shaft(*N) and not near_shaft(*P) else (1 if rn in corr else -1)
@@ -533,7 +555,123 @@ def door_leaves(plan, slab, extra_open, stairs, lifts, extra, ent=()):
             cand.append((min(o, 90) * 10 + rest_score(h, tt, n, L), hinge, o))
         sc, hinge, o = max(cand)
         out.append([hinge, side, typ, max(o, LEAF_MIN_OPEN)])
+    hall_and_flats(plan, G, Ac, lab, corr, lifts, out, m)
     return out
+
+HALL_LABEL = re.compile(r'(Lobby|Passage|Corridor|Stair)', re.I)
+FLAT_LABEL = re.compile(r'^(Bed|Lounge|Kitchen|Bath|W/R|Dining|Drawing|Terrace|Balcony|Ser|Powder|Toilet|Dress|Store|Family|Maid)', re.I)
+HALL_MIN = 1.0      # m2: smaller hall pieces (slivers between seeds) are dropped
+HALL_LEAD = 2.5     # m
+HALL_POCKET = 8.0   # m2
+
+def rect_cover(M):
+    """Greedy cover of a boolean mask by rects (j0, i0, j1, i1) inclusive: row runs grown downwards while the run repeats."""
+    M = M.copy(); out = []
+    nv, nu = M.shape
+    for j in range(nv):
+        i = 0
+        while i < nu:
+            if not M[j, i]: i += 1; continue
+            i1 = i
+            while i1 + 1 < nu and M[j, i1 + 1]: i1 += 1
+            j1 = j
+            while j1 + 1 < nv and M[j1 + 1, i:i1 + 1].all(): j1 += 1
+            M[j:j1 + 1, i:i1 + 1] = False
+            out.append((j, i, j1, i1)); i = i1 + 1
+    return out
+
+def hall_and_flats(plan, G, Ac, lab, corr, lifts, leaves, m):
+    """PR-6: plan['hall'] = the common corridor / lift lobby as cm rects on the 0.1 m lattice, plan['flats'] = [[door index,
+    flat number], ...] for the entrance doors. The hall is the lobby flood region (doorways closed, the same one door_leaves
+    uses) split by a geodesic Voronoi between hall seeds (lift fronts, the corridor side of every entrance door, lobby /
+    passage labels) and flat seeds (the flat side of every entrance door, flat room labels): the flood leaks into flats through
+    openings the DWG draws without a door, and the split cuts those leaks off about half way. Nothing of the hall lies past an
+    entrance door (its flat side is cut out 2 m deep) and pieces under HALL_MIN are dropped. Flats are numbered 1.. clockwise
+    round the main lift bank's lobby (see below)."""
+    from collections import deque
+    from scipy import ndimage
+    region = np.isin(lab, list(corr)) & (Ac == 0)
+    nv, nu = region.shape
+    seeds = {1: [], 2: []}
+    def seed(u, v, who):
+        j, i = cell(G, u, v)
+        if 0 <= j < nv and 0 <= i < nu and region[j, i]: seeds[who].append((j, i))
+    FO = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    fronts, ents = [], []
+    for c in lifts:
+        b = [x / 100 for x in c[:4]]; f = FO[c[4]] if len(c) > 4 else (0, 0)
+        cu, cv = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        hu, hv = (b[2] - b[0]) / 2, (b[3] - b[1]) / 2
+        p = (cu + f[0] * (hu + 0.6), cv + f[1] * (hv + 0.6)); fronts.append((p, f, c))
+        seed(*p, 1)
+    jj, ii = np.mgrid[0:nv, 0:nu]
+    cu_ = G['u0'] + (ii + 0.5) * CELL; cv_ = G['v0'] + (jj + 0.5) * CELL
+    cut = np.zeros_like(region)
+    for di, (d, lf) in enumerate(zip(plan['doors'], leaves)):
+        if not lf or lf[2] != 'entry': continue
+        (au, av), (bu, bv) = m(d)
+        L = math.dist((au, av), (bu, bv)); t = ((bu - au) / L, (bv - av) / L); n = (-t[1] * lf[1], t[0] * lf[1])
+        mu, mv = (au + bu) / 2, (av + bv) / 2
+        hp = (mu - n[0] * LEAF_FAR, mv - n[1] * LEAF_FAR)
+        ents.append((di, hp)); seed(*hp, 1)
+        seed(mu + n[0] * LEAF_FAR, mv + n[1] * LEAF_FAR, 2)
+        du, dv = cu_ - mu, cv_ - mv
+        along = du * t[0] + dv * t[1]; across = du * n[0] + dv * n[1]
+        cut |= (np.abs(along) < L / 2 + 0.3) & (across > 0.05) & (across < 2.0)
+    for name, u, v in plan['rooms']:
+        if HALL_LABEL.search(name): seed(u / 100, v / 100, 1)
+        elif FLAT_LABEL.search(name): seed(u / 100, v / 100, 2)
+    def walk(src):
+        D = np.full(region.shape, 1 << 30, np.int64); q = deque()
+        for j, i in src:
+            if D[j, i]: D[j, i] = 0; q.append((j, i))
+        while q:
+            j, i = q.popleft()
+            for dj, dk in FO:
+                a, b = j + dj, i + dk
+                if 0 <= a < nv and 0 <= b < nu and region[a, b] and D[a, b] > D[j, i] + 1: D[a, b] = D[j, i] + 1; q.append((a, b))
+        return D
+    Dh, Df = walk(seeds[1]), walk(seeds[2])
+    # the hall seeds get a HALL_LEAD head start, so a doorless flat opening right on the corridor does not split the corridor
+    # itself (the hall then reaches up to about HALL_LEAD / 2 into such an opening)
+    owner = np.where(region & (Dh < (1 << 30)) & (Dh <= Df + int(HALL_LEAD / CELL)), 1, 0)
+    hall = (owner == 1) & ~cut
+    # a corridor end closed off from the lobby flood by the 0.5 m door bands of the entrances round it
+    for di, hp in ents:
+        j, i = cell(G, *hp)
+        if 0 <= j < nv and 0 <= i < nu and lab[j, i] and int(lab[j, i]) not in corr:
+            pocket = lab == lab[j, i]
+            if pocket.sum() * CELL * CELL < HALL_POCKET: hall |= pocket & ~cut
+    hl, hn = ndimage.label(hall)
+    if hn:
+        sizes = np.bincount(hl.ravel(), minlength=hn + 1) * CELL * CELL
+        hall &= np.isin(hl, [k for k in range(1, hn + 1) if sizes[k] >= HALL_MIN])
+    plan['hall'] = [[cm(G['u0'] + i0 * CELL), cm(G['v0'] + j0 * CELL), cm(G['u0'] + (i1 + 1) * CELL), cm(G['v0'] + (j1 + 1) * CELL)]
+                    for j0, i0, j1, i1 in rect_cover(hall)]
+    plan['flats'] = []
+    if not ents or not fronts: return
+    # clockwise = walking round the hall outline with the hall on the right... seen from above that is the ring with positive
+    # signed area in (u, v) (v points down the plan, like the screen). Start at the main lift bank, number the doors in the
+    # order the ring passes their corridor-side points.
+    from shapely.geometry import box as sbox, Point
+    from shapely.ops import unary_union
+    from shapely.geometry.polygon import orient
+    shp = unary_union([sbox(r[0] / 100, r[1] / 100, r[2] / 100, r[3] / 100) for r in plan['hall']]).buffer(0.06).buffer(-0.06)
+    polys = list(getattr(shp, 'geoms', [shp]))
+    banks = {}
+    for p, f, c in fronts: banks.setdefault(f, []).append((p, c))
+    f, bk = max(banks.items(), key=lambda kv: len(kv[1]))
+    bc = (sum(p[0] for p, c in bk) / len(bk), sum(p[1] for p, c in bk) / len(bk))
+    main = min(polys, key=lambda g: g.distance(Point(bc)))
+    ring = orient(main, 1.0).exterior
+    s0 = ring.project(Point(bc[0] - f[0] * 0.6, bc[1] - f[1] * 0.6))   # the bank front itself
+    def key(e):
+        pt = Point(e[1])
+        if main.distance(pt) > 3.0:   # a door on another hall piece: after the main ring, by angle (doors on a stair foyer
+            # next to the corridor end project onto the ring there)
+            return 1e6 + (math.atan2(pt.y - bc[1], pt.x - bc[0]) % (2 * math.pi))
+        return (ring.project(pt) - s0) % ring.length
+    plan['flats'] = [[e[0], k + 1] for k, e in enumerate(sorted(ents, key=key))]
 
 # ---------- ground grid (street) ----------
 src = open(f'{REPO}/src/data/walk_grid.js').read()
