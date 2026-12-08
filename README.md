@@ -15,8 +15,8 @@ Day lighting is a Karachi afternoon sun plus a CC0 clear-sky HDRI (see CREDITS.m
 
 Press **Walk** to fly down to the street and walk the compound in first person.
 
-- **Desktop:** click to capture the mouse, W A S D / arrows to walk, Shift to sprint, Space to jump, hold C to crouch, Esc to pause (the pause card lists the controls and has Resume / Exit walk). Look sensitivity, walking speed, head bob and footsteps are in the settings popup.
-- **Touch:** left thumb joystick, drag anywhere else to look, Run / Jump / Crouch buttons on the right.
+- **Desktop:** click to capture the mouse, W A S D / arrows to walk, Shift to sprint, Space to jump, hold C to crouch, E to open or close the door in front (a prompt shows under the crosshair), Esc to pause (the pause card lists the controls and has Resume / Exit walk). Look sensitivity, walking speed, head bob and footsteps are in the settings popup.
+- **Touch:** left thumb joystick, drag anywhere else to look, Run / Jump / Crouch buttons on the right; a door button appears when a door is in front. The podium street glass doors open by themselves.
 - **Where to go:** the *Ambiance Events* glass doors on the south street lead into the podium ground hall; from there every tower has a short entrance passage into its ground lobby, the dog-leg stairs climb every floor to the roof, and floor 20 (Connect) opens onto the sky bridges to the neighbouring towers. The car ramps climb from the hall to parking decks P1–P5 and the roof garden courts.
 - **Test entry:** `?walkat=T3:14` (or `T3:G`, `T3:20`, `T3:R`) starts inside a tower; add `&noclip` to walk through walls.
 

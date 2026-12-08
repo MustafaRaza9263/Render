@@ -36,7 +36,7 @@ function box(x0, x1, y0, y1, z0, z1) {
   return g.toNonIndexed();
 }
 function cyl(r, h, x, y, z) {
-  const g = new THREE.CylinderGeometry(r, r, h, 16);
+  const g = new THREE.CylinderGeometry(r, r, h, 10, 1, false);
   g.rotateX(Math.PI / 2);
   g.translate(x, y, z);
   g.deleteAttribute('uv');
