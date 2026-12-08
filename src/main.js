@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { createMaterials, createRealMaterials, loadPlasterMaps, U, WIN } from './materials.js';
+import { createMaterials, createRealMaterials, loadPlasterMaps, U, WIN, GLBIN } from './materials.js';
 import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { TOWERS, Y_TOP, Y_POD } from './layout.js';
 import { buildTower } from './tower.js';
@@ -471,6 +471,12 @@ function walkLook(mix, ind) {
   if (env && scene.environment !== env) scene.environment = env;
   // no lit-room glow on the windows right around an indoor walker (their own tower's glazing seen from inside)
   WIN.uNear.value = w > 0.5 ? 22 : 0;
+  // PR-D: interior finishes on the GLB faces around the walker (parking decks, tower ground lobbies)
+  const it = walk && walk.interior, pk = !!(walk && walk.surf && walk.surf.covered && !(it && it.in));
+  GLBIN.uPark.value = pk ? w : 0;
+  const lob = !!(it && it.in && walk.pos && walk.pos.h < 3);
+  GLBIN.uLobby.value = lob ? w : 0;
+  if (lob) GLBIN.uLobbyY.value = walk.pos.h;
   setWalkAO(mix > 0.5);
 }
 let walk = null;

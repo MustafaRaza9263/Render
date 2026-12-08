@@ -5,7 +5,10 @@ import { assetUrl } from './net.js';
 export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
 
 const HASH = `
+#ifndef H21_DEF
+#define H21_DEF
 float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+#endif
 `;
 
 /** Patch a material so it renders as a curtain wall of windows with mullions,
@@ -317,7 +320,11 @@ function litWindows(mat) {
         float r = h21(cell + vec2(face * 31.7, 5.3)), r2 = h21(cell * 1.31 + vec2(7.1 + face, 2.9));
         // tower rooms: a random subset; podium street glass (lobbies, shopfronts): all lit, softer
         float tower = step(31.0, vWinW.y);
-        float on = mix(0.45, step(0.55, r), tower) * (1.0 - step(0.5, an.y));
+        // podium glass: dimmer, per-bay level and a ceiling-lit gradient (brighter under each 4.5 m storey's ceiling), so
+        // it reads as lit rooms behind glass rather than flat glowing panels
+        float py = fract((vWinW.y - 0.6) / 4.5);
+        float pod = (0.12 + 0.3 * r) * (0.45 + 0.75 * smoothstep(0.2, 0.95, py));
+        float on = mix(pod, step(0.55, r), tower) * (1.0 - step(0.5, an.y));
         if (uWinNear > 0.0) on *= smoothstep(uWinNear, uWinNear + 8.0, distance(cameraPosition, vWinW));
         vec3 warm = mix(vec3(1.0, 0.64, 0.34), vec3(1.0, 0.83, 0.6), r2);
         warm = mix(warm, vec3(0.78, 0.86, 1.0), step(0.94, r2));
@@ -394,6 +401,70 @@ function parkingConcrete(mat) {
   });
 }
 
+/**
+ * PR-D: the exterior GLB faces a walker meets indoors (parking deck walls / columns / soffits, the tower entrance
+ * passages and ground lobbies) take interior finishes, but only while walking there (uniforms set by main.js walkLook;
+ * 0 in the aerial views, so the exterior look is unchanged). uPark: board-formed concrete on the facade_white faces
+ * inside the parking box. uLobby: within 16 m of the walker on a tower ground floor, facade_white walls become honed
+ * limestone panels and the concrete floor polished porcelain tiles with grout.
+ */
+export const GLBIN = { uPark: { value: 0 }, uLobby: { value: 0 }, uLobbyY: { value: 0.6 } };
+const GI_PARK = `
+        if (uGPark > 0.0 && P.x > uGBox.x && P.x < uGBox.z && P.z > uGBox.y && P.z < uGBox.w && P.y > uGY.x && P.y < uGY.y) {
+          float board = fract(P.y / 0.3);
+          float bline = smoothstep(0.46, 0.5, abs(board - 0.5));
+          float btone = h21(vec2(floor(P.y / 0.3), floor(hz / 2.4)));
+          float mott = h21(floor(vec2(hz, P.y) * 3.1)) * 0.5 + h21(floor(vec2(hz, P.y) * 0.9)) * 0.5;
+          vec2 tq = vec2(hz / 0.6, (P.y - 0.15) / 0.6);
+          float tie = 1.0 - smoothstep(0.04, 0.07, length(fract(tq) - 0.5) * 0.6);
+          float panel = smoothstep(0.495, 0.5, abs(fract(hz / 2.4) - 0.5));
+          vec3 conc = vec3(0.64, 0.64, 0.63) * (0.92 + 0.08 * btone) * (0.95 + 0.07 * mott) * (1.0 - 0.1 * bline) * (1.0 - 0.25 * tie) * (1.0 - 0.12 * panel);
+          if (an.y > 0.6) conc = vec3(0.68, 0.68, 0.67) * (0.95 + 0.06 * mott);
+          diffuseColor.rgb = mix(diffuseColor.rgb, conc, uGPark);
+          gGiR = uGPark; gGiK = 0.86;
+        }`;
+const GI_LOBBY_FLOOR = `
+          if (an.y > 0.6 && abs(P.y - uGLobbyY) < 1.0) {
+            vec2 q = P.xz / 0.8;
+            vec2 f = abs(fract(q) - 0.5);
+            float grout = smoothstep(0.488, 0.496, max(f.x, f.y));
+            float tone = h21(floor(q));
+            float cloud = h21(floor(P.xz * 6.0)) * 0.4 + h21(floor(P.xz * 1.7)) * 0.6;
+            vec3 tile = vec3(0.80, 0.78, 0.74) * (0.93 + 0.07 * tone) * (0.96 + 0.05 * cloud) * (1.0 - 0.45 * grout);
+            diffuseColor.rgb = mix(diffuseColor.rgb, tile, near);
+            gGiR = near; gGiK = mix(0.16, 0.8, grout);
+          }`;
+const GI_LOBBY_WALL = `
+          if (an.y < 0.5) {
+            vec2 q = vec2(hz, P.y - uGLobbyY) / vec2(1.2, 0.6);
+            vec2 f = abs(fract(q) - 0.5);
+            float joint = smoothstep(0.488, 0.497, max(f.x, f.y));
+            float shade = h21(floor(q));
+            float vein = 0.5 + 0.5 * sin(q.x * 9.0 + q.y * 3.0 + sin(q.y * 7.0 + shade * 6.0) * 1.6);
+            vec3 stone = vec3(0.86, 0.82, 0.75) * (0.93 + 0.1 * shade - 0.05 * vein * vein) * (1.0 - 0.35 * joint);
+            diffuseColor.rgb = mix(diffuseColor.rgb, stone, near);
+            gGiR = near; gGiK = 0.38;
+          }`;
+function glbInterior(mat, floor) {
+  return chain(mat, floor ? 'glbinF' : 'glbinW', (sh) => {
+    sh.uniforms.uGPark = GLBIN.uPark; sh.uniforms.uGLobby = GLBIN.uLobby; sh.uniforms.uGLobbyY = GLBIN.uLobbyY;
+    sh.uniforms.uGBox = { value: PARK.box }; sh.uniforms.uGY = { value: PARK.y };
+    worldVaryings(sh, 'vGi');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGPark; uniform float uGLobby; uniform float uGLobbyY; uniform vec4 uGBox; uniform vec2 uGY;\nfloat gGiR; float gGiK;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      gGiR = 0.0; gGiK = 0.0;
+      {
+        vec3 P = vGiW, an = abs(vGiN);
+        float hz = an.x > an.z ? P.z : P.x;${floor ? '' : GI_PARK}
+        if (uGLobby > 0.0 && P.y < uGLobbyY + 5.0 && P.y > uGLobbyY - 1.0) {
+          float near = uGLobby * (1.0 - smoothstep(13.0, 16.0, distance(cameraPosition.xz, P.xz)));${floor ? GI_LOBBY_FLOOR : GI_LOBBY_WALL}
+        }
+      }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, gGiK, gGiR);`);
+  });
+}
+
 /** PBR set for the semantic materials baked into the exterior GLBs.
  *  Glass reflects the scene environment (an HDRI when one is loaded). Openings are
  *  already modeled, so the procedural mullion shader is not applied. */
@@ -426,6 +497,8 @@ export function createRealMaterials(M, maps) {
   litWindows(R.glass);
   uplightWash(R.facade_white);
   parkingConcrete(R.concrete);
+  glbInterior(R.facade_white, false);
+  glbInterior(R.concrete, true);
   for (const mat of Object.values(R)) cutify(mat);
   M.real = R;
   return R;

@@ -48,6 +48,7 @@ const FOV_KICK = 7;    // extra degrees of field of view at full sprint
 const AMBIENT_IN = 0.3;
 const AMBIENT_POD = 0.6;
 const AMB_NIGHT = new THREE.Color('#ffe2c2');
+const AMB_DAY = new THREE.Color('#eef0f2'), AMB_PARK_NIGHT = new THREE.Color('#e4ebf0'); // PR-D: parking LED battens read cool
 const HINT_MS = 5000;
 const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
@@ -600,7 +601,7 @@ export class WalkMode {
     const n = U.uNight.value;
     if (setNight(n)) {
       setEnvScale(1 - 0.45 * n);
-      this.ambient.color.set('#eef0f2').lerp(AMB_NIGHT, n);
+      this.surfT = 0; // PR-D: re-pick the ambient tint / level (updateSurface)
       if (this.outLights) this.outLights.setNight(n);
       changed = true;
     }
@@ -888,7 +889,10 @@ export class WalkMode {
       this.surf = this.ground ? this.ground.surface(this.pos.x, this.pos.z, this.pos.h) : { kind: 'street', covered: false };
       const it = this.interior;
       this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : this.surf.covered ? 1 : 0;
-      this.ambTarget = it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN : this.surf.covered ? AMBIENT_POD : 0;
+      const park = !(it && (it.in || it.bridge)) && this.surf.covered;
+      // PR-D: the parking decks dim at night (the battens carry them) and stay cool-neutral, not warm
+      this.ambTarget = !park ? (it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN : 0) : AMBIENT_POD * (1 - 0.45 * U.uNight.value);
+      this.ambient.color.copy(AMB_DAY).lerp(park ? AMB_PARK_NIGHT : AMB_NIGHT, U.uNight.value);
     }
     const t = this.ambTarget, e = 1 - Math.exp(-3 * dt);
     this.ambient.intensity += (t - this.ambient.intensity) * e;
