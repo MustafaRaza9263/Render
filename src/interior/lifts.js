@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailMaps, detail, useEnv } from './surface.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   liftSpecs, liftLocal, liftPlan, inCar, inThreshold, callPanel,
@@ -49,14 +50,17 @@ let MATS = null;
 function liftMaterials() {
   if (MATS) return MATS;
   const std = (p) => new THREE.MeshStandardMaterial(p);
+  const D = detailMaps();
+  const v2 = (k) => new THREE.Vector2(k, k);
+  const brushed = (p) => useEnv(detail(std({ normalMap: D.brushN, normalScale: v2(0.05), roughnessMap: D.brushR, ...p }), { nor: 0.25, rough: 0.3 }), 1);
   MATS = {
-    // brushed stainless: not too metallic, or it mirrors the blue sky environment
-    steel: std({ name: 'lift_steel', color: '#c3c7cb', roughness: 0.36, metalness: 0.6 }),
-    leaf: std({ name: 'lift_leaf', color: '#b7bcc1', roughness: 0.3, metalness: 0.7 }),
-    panel: std({ name: 'lift_car_panel', color: '#c9b79c', roughness: 0.5, metalness: 0.15 }),
-    mirror: std({ name: 'lift_mirror', color: '#cdd3d7', roughness: 0.07, metalness: 1, envMapIntensity: 0.55 }),
-    floor: std({ name: 'lift_floor', color: '#34312e', roughness: 0.3, metalness: 0.05 }),
-    ceil: std({ name: 'lift_ceiling', color: '#2b2b2c', roughness: 0.6, metalness: 0.3 }),
+    // brushed stainless: not too metallic, or it mirrors the blue sky environment (PR-D: indoor probe + brushed grain)
+    steel: brushed({ name: 'lift_steel', color: '#c3c7cb', roughness: 0.38, metalness: 0.75 }),
+    leaf: brushed({ name: 'lift_leaf', color: '#b7bcc1', roughness: 0.34, metalness: 0.8 }),
+    panel: useEnv(detail(std({ name: 'lift_car_panel', color: '#c9b394', roughness: 0.45, metalness: 0.05, map: D.wood, normalMap: D.woodN, normalScale: v2(0.15) }), { map: 0.8, nor: 0.8 }), 0.8),
+    mirror: useEnv(std({ name: 'lift_mirror', color: '#cdd3d7', roughness: 0.07, metalness: 1 }), 0.55),
+    floor: useEnv(detail(std({ name: 'lift_floor', color: '#55514c', roughness: 0.22, metalness: 0.05, map: D.terrazzo, roughnessMap: D.polishR }), { map: 0.7, rough: 1.5 }), 1),
+    ceil: useEnv(std({ name: 'lift_ceiling', color: '#2b2b2c', roughness: 0.6, metalness: 0.3 }), 0.8),
     light: new THREE.MeshBasicMaterial({ name: 'lift_light', color: '#fff3df' }),
     lit: new THREE.MeshBasicMaterial({ name: 'lift_button_lit', color: '#ffb54a' }),
   };

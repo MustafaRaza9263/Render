@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { interiorMaterials } from './mats.js';
+import { detailMaps, detail, useEnv } from './surface.js';
 
 // Door leaves (PR-4). Each DWG door line with a `leaves` record (FORMAT.md) gets one leaf, a pair of leaves, or a pocket
 // slider, hung in the PR-C frame. Leaves are drawn with one InstancedMesh per part and plan, written only for the
@@ -78,13 +79,18 @@ export function doorMaterials() {
   if (MATS) return MATS;
   const base = interiorMaterials();
   const std = (p) => new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0, ...p });
+  // PR-D: walnut veneer with grain (leaf-local projection, so the grain swings with the leaf), satin paint, painted steel,
+  // physical glass (slight green-grey tint, env reflections), brushed aluminium; all on the indoor environment probe
+  const D = detailMaps();
+  const v2 = (k) => new THREE.Vector2(k, k);
+  const glass = (p) => useEnv(new THREE.MeshPhysicalMaterial({ roughness: 0.04, metalness: 0, ior: 1.5, specularIntensity: 1, transparent: true, depthWrite: false, ...p }), 1.2);
   MATS = {
-    wood: std({ name: 'door_wood', color: '#6b4a32', roughness: 0.55 }),
-    paint: std({ name: 'door_paint', color: '#ece8df', roughness: 0.5 }),
-    steel: std({ name: 'door_steel', color: '#7d8a86', roughness: 0.45, metalness: 0.35 }),
-    vision: std({ name: 'door_vision', color: '#a9c3c8', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.35, depthWrite: false }),
-    alu: std({ name: 'door_alu', color: '#b7bcc0', roughness: 0.35, metalness: 0.8 }),
-    glass: std({ name: 'door_glass', color: '#bcd6da', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false }),
+    wood: useEnv(detail(std({ name: 'door_wood', color: '#7a5539', roughness: 0.42, map: D.wood, normalMap: D.woodN, normalScale: v2(0.25), roughnessMap: D.paintR }), { map: 1.1, nor: 1.1, rough: 0.8 }), 0.8),
+    paint: useEnv(detail(std({ name: 'door_paint', color: '#ebe9e4', roughness: 0.5, normalMap: D.paintN, normalScale: v2(0.12) }), { nor: 0.5 }), 0.8),
+    steel: useEnv(detail(std({ name: 'door_steel', color: '#7d8a86', roughness: 0.42, metalness: 0.35, normalMap: D.paintN, normalScale: v2(0.1), roughnessMap: D.paintR }), { nor: 0.4, rough: 0.8 }), 0.9),
+    vision: glass({ name: 'door_vision', color: '#c4d4d3', opacity: 0.3 }),
+    alu: useEnv(detail(std({ name: 'door_alu', color: '#b7bcc0', roughness: 0.35, metalness: 0.8, normalMap: D.brushN, normalScale: v2(0.06), roughnessMap: D.brushR }), { nor: 0.3, rough: 0.5 }), 1),
+    glass: glass({ name: 'door_glass', color: '#cfe0df', opacity: 0.2 }),
     handle: base.rail,
     pull: base.rail,
   };
