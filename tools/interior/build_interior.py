@@ -409,6 +409,132 @@ def shaft_rect(st):
     r = list(b); r[ax] -= lo; r[2 + ax] += hi
     return r
 
+# ---------- PR-4: door leaves ----------
+# The DWG draws every door as 2-3 parallel lines across the opening, with no swing arc (checked: the DOOR layer of the
+# plan sheets has only LWPOLYLINE pairs; the arcs of the DOOR &WINDOW layer belong to the elevations). So hinge side,
+# swing side and type are inferred from the plan: corridor reach with every doorway closed, room labels and the free
+# floor next to each jamb.
+LEAF_FAR = 0.45      # side sample points this far either side of the door line
+LEAF_STAIR = 0.6     # a side point within this of a stair shaft rect = stair door
+LIFT_NEAR = 0.7      # door lines this close to a lift box face are lift doors (drawn by liftDoor, no leaf)
+LEAF_MIN_OPEN = 60   # degrees
+LEAF_MAX_OPEN = 95
+ENT_NEAR = 2.5      # m, ENT. text point to its flat's entrance door line
+BATH_W = 0.88       # door lines narrower than this are bathroom doors (DWG: 2'-9\" bath, 3'-3\" rooms, 3'-6\" entrances)
+WET = re.compile(r'^(Bath|W/R|Powder|Toilet)', re.I)
+OUTSIDE = re.compile(r'^(Balcony|Ser\.? ?Balcony|Terrace|Open)', re.I)
+
+LEAF_DBG = []
+
+def door_leaves(plan, slab, extra_open, stairs, lifts, extra, ent=()):
+    """One entry per plan['doors'] line: None (lift door / glazed passage opening) or
+    [hinge, side, type, open]: hinge 0 = end a, 1 = end b, 2 = a pair of leaves hinged at both ends; for a slider the end it
+    slides towards. side = +1 / -1: the leaf swings (or a slider runs) on the left-normal side of a->b, n = (-(bv-av), bu-au)/L,
+    or the other one. type 'entry' | 'room' | 'bath' | 'stair' | 'slide'. open = largest free swing in degrees.
+    ent: the DWG "ENT." text points (one per flat); the door line nearest each (within ENT_NEAR) is that flat's entrance."""
+    from scipy import ndimage
+    m = lambda f: [(f[i] / 100, f[i + 1] / 100) for i in range(0, len(f), 2)]
+    G, Aopen = raster_plan(plan, slab, extra_open)
+    shafts = [shaft_rect(st) for st in stairs]
+    for r in shafts: fill_poly(G, Aopen, rect_poly(r), 1)
+    Ac = Aopen.copy()
+    for d in plan['doors']:
+        q = m(d); fill_poly(G, Ac, seg_rect(q[0], q[1], 0.5), 1)
+    lab, nl = ndimage.label(Ac == 0)
+    area = np.bincount(lab.ravel(), minlength=nl + 1) * CELL * CELL
+    seeds = []
+    for c in lifts:
+        b = [x / 100 for x in c[:4]]
+        for side in ((b[0] - 0.6, (b[1] + b[3]) / 2), (b[2] + 0.6, (b[1] + b[3]) / 2), ((b[0] + b[2]) / 2, b[1] - 0.6), ((b[0] + b[2]) / 2, b[3] + 0.6)):
+            seeds.append(cell(G, *side))
+    corr = set()
+    for j, i in seeds:
+        if 0 <= j < lab.shape[0] and 0 <= i < lab.shape[1] and lab[j, i]: corr.add(int(lab[j, i]))
+    rl = {}
+    for name, u, v in plan['rooms']:
+        j, i = cell(G, u / 100, v / 100)
+        if 0 <= j < lab.shape[0] and 0 <= i < lab.shape[1] and lab[j, i]: rl.setdefault(int(lab[j, i]), []).append(name)
+    def at(A, u, v):
+        j, i = cell(G, u, v)
+        return int(A[j, i]) if 0 <= j < A.shape[0] and 0 <= i < A.shape[1] else 1
+    def region(u, v):
+        # nearest labelled cell within 0.3 m (the sample can fall on a wall line)
+        for r in (0, 0.1, 0.2, 0.3):
+            for du, dv in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r)):
+                j, i = cell(G, u + du, v + dv)
+                if 0 <= j < lab.shape[0] and 0 <= i < lab.shape[1] and lab[j, i]: return int(lab[j, i])
+        return 0
+    def near_shaft(u, v):
+        return any(r[0] - LEAF_STAIR < u < r[2] + LEAF_STAIR and r[1] - LEAF_STAIR < v < r[3] + LEAF_STAIR for r in shafts)
+    def swing_free(h, t, n, w, deg):
+        a = math.radians(deg); du, dv = math.cos(a) * t[0] + math.sin(a) * n[0], math.cos(a) * t[1] + math.sin(a) * n[1]
+        for s in np.arange(0.15, w - 0.02, 0.05):
+            if at(Aopen, h[0] + du * s, h[1] + dv * s): return False
+        return True
+    def best_open(h, t, n, w):
+        o = 0
+        for deg in range(10, LEAF_MAX_OPEN + 1, 5):
+            if not swing_free(h, t, n, w, deg): break
+            o = deg
+        return o
+    def rest_score(h, t, n, w):
+        # wall cells beside the opened leaf (behind the hinge jamb): the leaf folds back against a wall there
+        return sum(at(Aopen, h[0] - t[0] * 0.18 + n[0] * s, h[1] - t[1] * 0.18 + n[1] * s) for s in np.arange(0.2, w, 0.1))
+    ent_door = set()
+    mids = [((d[0] + d[2]) / 200, (d[1] + d[3]) / 200) for d in plan['doors']]
+    for e in ent:
+        cand = [(math.dist(e, mp), i) for i, mp in enumerate(mids)]
+        if cand and min(cand)[0] < ENT_NEAR: ent_door.add(min(cand)[1])
+    out = []
+    if os.environ.get('LEAF_DBG'): LEAF_DBG.append({'ent': list(ent), 'G': G, 'corr': np.isin(lab, list(corr)), 'open': Aopen == 0, 'plan': plan, 'shafts': shafts})
+    for di, d in enumerate(plan['doors']):
+        (au, av), (bu, bv) = m(d)
+        L = math.dist((au, av), (bu, bv)); t = ((bu - au) / L, (bv - av) / L); nrm = (-t[1], t[0])
+        mu_, mv_ = (au + bu) / 2, (av + bv) / 2
+        if list(d) in extra or any(b[0] / 100 - LIFT_NEAR < mu_ < b[2] / 100 + LIFT_NEAR and b[1] / 100 - LIFT_NEAR < mv_ < b[3] / 100 + LIFT_NEAR for b in lifts):
+            out.append(None); continue
+        P = (mu_ + nrm[0] * LEAF_FAR, mv_ + nrm[1] * LEAF_FAR); N = (mu_ - nrm[0] * LEAF_FAR, mv_ - nrm[1] * LEAF_FAR)
+        rp, rn = region(*P), region(*N)
+        names = lambda r: ' '.join(rl.get(r, []))
+        typ, side = 'room', 1
+        if di in ent_door:
+            typ = 'entry'
+            if (rp in corr) != (rn in corr): side = -1 if rp in corr else 1
+            else: side = 1 if (area[rp] if rp else 0) >= (area[rn] if rn else 0) else -1   # into the flat (the larger side)
+        elif near_shaft(*P) or near_shaft(*N):
+            typ = 'stair'; side = 1 if near_shaft(*P) and not near_shaft(*N) else -1 if near_shaft(*N) and not near_shaft(*P) else (1 if rn in corr else -1)
+        elif (rp in corr) != (rn in corr):
+            # the lobby flood leaks into flats through openings the DWG draws without a door, so only the ENT. doors are
+            # entrances; any other door off the lobby region swings away from it
+            side = -1 if rp in corr else 1
+            if L < BATH_W: typ = 'bath'
+        else:
+            outP = rp == 0 or bool(OUTSIDE.search(names(rp))) and not names(rp).count('Lounge')
+            outN = rn == 0 or bool(OUTSIDE.search(names(rn))) and not names(rn).count('Lounge')
+            if outP != outN and L >= 1.0:
+                typ = 'slide'; side = -1 if outP else 1   # the slider runs on the room side
+            else:
+                ap = area[rp] if rp else 1e9; an = area[rn] if rn else 1e9
+                side = 1 if ap <= an else -1
+                small = rp if side > 0 else rn
+                if L < BATH_W or (WET.search(names(small)) and area[small] < 8): typ = 'bath'
+        n = (nrm[0] * side, nrm[1] * side)
+        if typ == 'slide':
+            # slide towards the end with wall behind it
+            sa = sum(at(Aopen, au - t[0] * s, av - t[1] * s) for s in np.arange(0.1, L / 2, 0.1))
+            sb = sum(at(Aopen, bu + t[0] * s, bv + t[1] * s) for s in np.arange(0.1, L / 2, 0.1))
+            out.append([0 if sa >= sb else 1, side, typ, 0]); continue
+        if L >= 1.4 and typ in ('room', 'entry', 'stair'):
+            o = min(best_open((au, av), t, n, L / 2), best_open((bu, bv), (-t[0], -t[1]), n, L / 2))
+            out.append([2, side, typ, max(o, LEAF_MIN_OPEN)]); continue
+        cand = []
+        for hinge, h, tt in ((0, (au, av), t), (1, (bu, bv), (-t[0], -t[1]))):
+            o = best_open(h, tt, n, L)
+            cand.append((min(o, 90) * 10 + rest_score(h, tt, n, L), hinge, o))
+        sc, hinge, o = max(cand)
+        out.append([hinge, side, typ, max(o, LEAF_MIN_OPEN)])
+    return out
+
 # ---------- ground grid (street) ----------
 src = open(f'{REPO}/src/data/walk_grid.js').read()
 def gnum(k): return float(re.search(k + r':\s*([-\d.]+)', src).group(1))
@@ -795,6 +921,12 @@ for t in range(1, 8):
     for kind, pl in (('typ', typ), ('conn', conn)):
         pl['glb'] = GLB_SOLIDS[tid][kind]
     if deck_open: conn['open'] = [[cm(x) for x in r] for r in deck_open]   # floor 20 only (plan-level extra open rects)
+    # PR-4: door leaves (hinge, swing side, type, free swing) for every DWG door line
+    extra_d = {k: [list(x) for x in EXTRA_DOORS.get(tid, {}).get(k, ())] for k in ('typ', 'conn')}
+    typ['leaves'] = door_leaves(typ, slab, core_open, stairs, typ['lifts'], extra_d['typ'], typ_d['door_entries_ENT'])
+    conn['leaves'] = door_leaves(conn, slab, core_open + (deck_open or []), stairs, conn['lifts'], extra_d['conn'], conn_d['door_entries_ENT'])
+    gnd['leaves'] = door_leaves(gnd, lobby_poly, [], [st for st in stairs if st['from'] == 'G'], gnd['lifts'], [])
+    leaf_report = {k: [x[2] if x else None for x in p['leaves']] for k, p in (('typ', typ), ('conn', conn), ('gnd', gnd))}
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
@@ -815,7 +947,7 @@ for t in range(1, 8):
     np.save(f'{GEN}/_gnd_{tid}.npy', np.where(Rg == 1, 2, Ag)); json.dump({'G': Gg}, open(f'{GEN}/_gnd_{tid}.json', 'w'))
     report[tid] = {'bytes': len(s), 'gnd_src': gnd_src, 'stairs': [st['debug'] | {'enter': st['enter'], 'dA': st['dA'], 'dB': st['dB'], 'id': st['id']} for st in stairs],
                    'entry': ent_p,
-        'spawn': spawn, 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins'])}
+        'spawn': spawn, 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins']), 'leaves': leaf_report}
     np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
     np.save(f'{GEN}/_reach_{tid}.npy', R)
 
@@ -824,4 +956,6 @@ bj = {'v': 1, 'note': 'Connect (floor 20) bridge decks from bridges.glb up-facin
 open(f'{OUT}/bridges.json', 'w').write(json.dumps(bj, separators=(',', ':')))
 report['bridges'] = decks
 json.dump(report, open(f'{GEN}/report.json', 'w'), indent=1)
+if LEAF_DBG:
+    import pickle; pickle.dump(LEAF_DBG, open(f'{GEN}/_leaves_dbg.pkl', 'wb'))
 print(json.dumps(report, indent=1)[:6000])
