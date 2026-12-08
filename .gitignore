@@ -40,3 +40,6 @@ test-results/
 # Cache
 .cache/
 *.tsbuildinfo
+
+# Generated walk data (decoded at dev/build time from tools/podium/podium.bin.gz.b64)
+public/models/seven/interior/podium.bin

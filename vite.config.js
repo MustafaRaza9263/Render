@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ensurePodiumBin } from './tools/podium/decode_podium.mjs';
 
 function walk(dir, acc = []) {
   for (const name of readdirSync(dir)) {
@@ -25,6 +27,8 @@ function assetPipeline() {
       outDir = config.build.outDir;
       const publicDir = config.publicDir;
       if (!publicDir || !existsSync(publicDir)) return;
+      // generated binary (committed as text, tools/podium/podium.bin.gz.b64): decode before hashing public/
+      ensurePodiumBin(pathToFileURL(root.endsWith(sep) ? root : root + sep));
       for (const file of walk(publicDir)) {
         const rel = relative(publicDir, file).split(sep).join('/');
         if (!/\.(glb|hdr|json|webp|bin)$/i.test(rel)) continue;
