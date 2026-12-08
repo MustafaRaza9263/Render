@@ -176,7 +176,9 @@ export class TowerLifts {
       const st = s.stops;
       // spread the cars over the building at start: ground, Connect, ground, mid floors
       const pick = [0, st.findIndex((k) => L[k].n === 20), 0, Math.floor(st.length * 0.35)][i % 4];
-      const k = st[Math.max(0, pick)];
+      // (pick 0 = the ground stop, not the lowest basement)
+      const g0 = Math.max(0, st.findIndex((k) => L[k].n === 'G'));
+      const k = st[pick <= 0 ? g0 : pick];
       return { s, i, k, y: L[k].y, v: 0, a: 0, state: 'idle', door: 0, target: 0, hold: 0, wait: 0, calls: new Set(), prof: null, dest: -1, dir: 0, tag: '', rider: false };
     });
     // per car: a group in lift-local space (x = w, z = d) moved to the car floor height

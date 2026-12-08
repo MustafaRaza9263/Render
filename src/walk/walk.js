@@ -250,7 +250,7 @@ export class WalkMode {
             <dt>Left thumb</dt><dd>Walk</dd><dt>Drag</dt><dd>Look around</dd>
             <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd><dt>Door button</dt><dd>Open / close the door in front, call a lift, choose a floor</dd>` : `
             <dt>W A S D / arrows</dt><dd>Walk</dd><dt>Mouse</dt><dd>Look (click to capture)</dd>
-            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>E</dt><dd>Open / close the door in front, call a lift, choose a floor</dd><dt>0–9, G</dt><dd>Floor, inside a lift</dd><dt>Esc</dt><dd>Pause</dd>`}
+            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>E</dt><dd>Open / close the door in front, call a lift, choose a floor</dd><dt>0–9, G, B1/B2</dt><dd>Floor, inside a lift (B then 1 or 2 for a basement)</dd><dt>Esc</dt><dd>Pause</dd>`}
           </dl>
           <p class="wk-pause-tip">Towers: in through the ground lobby, up the stairs or the lifts; floor 20 has the sky bridges. The podium hall leads up the car ramps to every parking deck and the roof garden.</p>
           <div class="wk-pause-row">
@@ -704,7 +704,7 @@ export class WalkMode {
     grid.innerHTML = car.s.stops.slice().reverse().map((k) => {
       const n = L[k].n;
       const cls = `wk-btn wk-lift-b${k === car.k ? ' here' : ''}${car.calls.has(k) ? ' on' : ''}`;
-      return `<button type="button" class="${cls}" data-k="${k}" aria-label="${n === 'G' ? 'Ground' : `Floor ${n}`}">${levelTag(n)}${n === 20 ? '<small>Connect</small>' : ''}</button>`;
+      return `<button type="button" class="${cls}" data-k="${k}" aria-label="${n === 'G' ? 'Ground' : /^B\d$/.test(String(n)) ? `Basement ${String(n)[1]}` : `Floor ${n}`}">${levelTag(n)}${n === 20 ? '<small>Connect</small>' : ''}</button>`;
     }).join('');
     el.hidden = false;
     el.setAttribute('aria-hidden', 'false');
@@ -737,11 +737,13 @@ export class WalkMode {
     this.closeLift(true);
   }
 
-  /** Number keys in a lift: 1-2 digits pick a floor (one digit waits LIFT_KEY_S for a second), 0 or G the ground. */
+  /** Number keys in a lift: 1-2 digits pick a floor (one digit waits LIFT_KEY_S for a second), 0 or G the ground, B1 / B2 a basement. */
   liftKey(code) {
     const it = this.interior;
     if (!this.active || this.paused || !(this.liftUI || (it && it.liftCar && !it.ride))) return false;
     if (code === 'KeyG') { this.liftKeys = ''; this.pickTag('G'); return true; }
+    // PR-E: basements, B then a digit (B1, B2)
+    if (code === 'KeyB') { this.liftKeys = 'B'; this.liftKeyT = LIFT_KEY_S * 2; return true; }
     if (code === 'Enter' || code === 'NumpadEnter') {
       if (!this.liftKeys) return false;
       this.flushLiftKeys();
@@ -749,6 +751,7 @@ export class WalkMode {
     }
     const m = /^(?:Digit|Numpad)(\d)$/.exec(code);
     if (!m) return false;
+    if (this.liftKeys === 'B') { this.liftKeys = ''; this.pickTag(`B${m[1]}`); return true; }
     this.liftKeys += m[1];
     this.liftKeyT = LIFT_KEY_S;
     if (this.liftKeys.length >= 2 || this.liftKeys === '0') this.flushLiftKeys();
@@ -758,6 +761,7 @@ export class WalkMode {
   flushLiftKeys() {
     const s = this.liftKeys;
     this.liftKeys = '';
+    if (s === 'B') return;   // B alone timed out: nothing picked
     if (s) this.pickTag(s === '0' ? 'G' : String(Number(s)));
   }
 
