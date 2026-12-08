@@ -17,6 +17,7 @@ const CEIL_GAP = 0.03;
 const COVERED = 0.7;    // a generated piece whose footprint is this much inside the GLB solids (or a DWG wall) is not drawn
 const FRAME_T = 0.2;    // door frame depth across the wall (the lintel is 0.16, so the frame stands 2 cm proud each side)
 const FRAME_W = 0.05;   // jamb / head width
+const FACADE_GAP = 0.05; // a DWG wall face that runs along a GLB solid (facade, core wall) is pulled this far back into the wall
 const LINE_T = 0.12;    // open DWG wall lines become strips this thick
 const LOBBY_T = 0.2;
 const PASS_BASE = 0.3;  // underside of the passage floor boxes (m, absolute), matches the GLB cut box
@@ -225,6 +226,56 @@ function coverTester(grid) {
   };
 }
 
+/**
+ * Wall polygon `pts` (flat metres) with every edge that runs along the GLB solids (`raw`, undilated glbMask) moved
+ * FACADE_GAP into the wall (capped at 30% of the wall's mean width), so the generated face sits behind the GLB face
+ * instead of on it. Other edges stay. Returns the original points when the result would fold over.
+ */
+function insetOnGlb(pts, raw) {
+  const n = pts.length / 2;
+  if (n < 3) return pts;
+  const { nu, nv, u0, v0 } = raw;
+  const at = (u, v) => { const i = Math.floor((u - u0) / CELL), j = Math.floor((v - v0) / CELL); return i >= 0 && j >= 0 && i < nu && j < nv && raw.a[j * nu + i] === 1; };
+  let area = 0, per = 0;
+  for (let k = 0; k < n; k++) { const q = (k + 1) % n; area += pts[2 * k] * pts[2 * q + 1] - pts[2 * q] * pts[2 * k + 1]; per += Math.hypot(pts[2 * q] - pts[2 * k], pts[2 * q + 1] - pts[2 * k + 1]); }
+  if (!per || Math.abs(area) < 1e-4) return pts;
+  const sgn = area > 0 ? 1 : -1;                 // CCW in (u, v): inward normal of edge (du, dv) is (-dv, du)
+  const d = Math.min(FACADE_GAP, 0.3 * Math.abs(area) / per);   // |area| / per ~ half the width of a thin wall
+  const off = new Float32Array(n), nx = new Float32Array(n), ny = new Float32Array(n);
+  let any = false;
+  for (let k = 0; k < n; k++) {
+    const q = (k + 1) % n, au = pts[2 * k], av = pts[2 * k + 1], bu = pts[2 * q], bv = pts[2 * q + 1];
+    const L = Math.hypot(bu - au, bv - av);
+    if (L < 1e-3) continue;
+    const iu = -sgn * (bv - av) / L, iv = sgn * (bu - au) / L;
+    nx[k] = iu; ny[k] = iv;
+    if (L < 0.08) continue;
+    const m = Math.max(2, Math.ceil(L / CELL));
+    let hit = 0;
+    for (let s = 0; s < m; s++) {
+      const t = (s + 0.5) / m, pu = au + (bu - au) * t, pv = av + (bv - av) * t;
+      if (at(pu - iu * 0.05, pv - iv * 0.05) || at(pu + iu * 0.03, pv + iv * 0.03)) hit++;
+    }
+    if (hit >= 0.6 * m) { off[k] = d; any = true; }
+  }
+  if (!any) return pts;
+  const out = new Array(2 * n);
+  for (let k = 0; k < n; k++) {
+    const p = (k + n - 1) % n;                    // edge p ends at vertex k, edge k starts there
+    const pu = pts[2 * k], pv = pts[2 * k + 1];
+    const a1u = nx[p] * off[p], a1v = ny[p] * off[p], a2u = nx[k] * off[k], a2v = ny[k] * off[k];
+    const cr = nx[p] * ny[k] - ny[p] * nx[k];
+    if (Math.abs(cr) < 0.2) { out[2 * k] = pu + (off[k] ? a2u : a1u); out[2 * k + 1] = pv + (off[k] ? a2v : a1v); continue; }
+    // vertex of the two offset lines: x = P + a, with x.n_p = P.n_p + off_p and x.n_k = P.n_k + off_k
+    const r1 = off[p], r2 = off[k];
+    out[2 * k] = pu + (r1 * ny[k] - r2 * ny[p]) / cr;
+    out[2 * k + 1] = pv + (r2 * nx[p] - r1 * nx[k]) / cr;
+  }
+  let a2 = 0;
+  for (let k = 0; k < n; k++) { const q = (k + 1) % n; a2 += out[2 * k] * out[2 * q + 1] - out[2 * q] * out[2 * k + 1]; }
+  return a2 * area > 0 && Math.abs(a2) > 0.3 * Math.abs(area) ? out : pts;
+}
+
 /** Door frame: two jambs and a head, FRAME_T deep, round the opening a-b (metres), head at DOOR_HEAD. */
 function doorFrame(au, av, bu, bv, out) {
   const L = Math.hypot(bu - au, bv - av);
@@ -248,7 +299,8 @@ export function buildPlan(data, kind, grid) {
   const doors = [];
   const frame = [];
   const cover = coverTester(grid);
-  const glb = kind === 'gnd' ? null : dilate(glbMask(data, kind, grid), 1);
+  const raw = kind === 'gnd' ? null : glbMask(data, kind, grid);
+  const glb = raw ? dilate(raw, 1) : null;
   const dwg = blankLike(grid);
   for (const w of plan.walls) fillPoly(dwg, cmPts(w), 1);
   const drawn = (pts, alsoDwg) => !(glb && cover(pts, glb) >= COVERED) && !(alsoDwg && cover(pts, dwg) >= COVERED);
@@ -258,7 +310,7 @@ export function buildPlan(data, kind, grid) {
     if (seen.has(key)) continue;
     seen.add(key);
     const p = cmPts(w);
-    if (drawn(p, false)) wall.push(extrude(p, 0, H));
+    if (drawn(p, false)) wall.push(extrude(raw ? insetOnGlb(p, raw) : p, 0, H));
   }
   for (const l of plan.lines) {
     const p = cmPts(l);
