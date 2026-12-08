@@ -242,7 +242,8 @@ export const CUT = {
   uCutM: { value: Array.from({ length: 10 }, () => new THREE.Matrix4()) },
 };
 
-function cutify(mat) {
+/** Adds the CUT box discard to a material (exterior GLB and compound planting). Returns the material. */
+export function cutify(mat) {
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh, renderer) => {
     if (prev) prev(sh, renderer);

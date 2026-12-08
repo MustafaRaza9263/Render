@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fetchJson } from './net.js';
+import { cutify } from './materials.js';
+import { rng } from './batch.js';
 
 // Low-poly stand-ins for the V-Ray proxies. Photogrammetry CC0 trees are too
 // heavy to instance thousands of times, so these meshes are original and
 // released CC0 (see CREDITS.md). Positions come from vegetation_instances.json,
-// which already sits in the web frame (every point falls inside its tower).
+// which already sits in the web frame. tools/vegetation/clean_vegetation.mjs keeps
+// it out of the tower interiors and clamps planter sizes (rules in its FORMAT.md).
 
 function palmGeo() {
   const g = new THREE.CylinderGeometry(0.08, 0.14, 1, 6);
@@ -22,16 +25,42 @@ function palmGeo() {
   return merge(parts);
 }
 
-function shrubGeo() {
-  const g = new THREE.IcosahedronGeometry(0.55, 0);
-  g.translate(0, 0.45, 0);
+/** Unit icosphere (detail 1) with jittered radii: a rounded foliage lump instead of 20 flat facets. */
+function lump(seed, amt) {
+  let g = new THREE.IcosahedronGeometry(1, 1);
+  g.deleteAttribute('uv'); g.deleteAttribute('normal');
+  g = mergeVertices(g);
+  const r = rng(seed), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k = 1 + (r() - 0.5) * 2 * amt;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k);
+  }
   return g;
 }
 
+/** Shrub: three overlapping lumps standing on y = 0, unit height, radius 0.5 (scaled per instance by r, h, r). */
+function shrubGeo() {
+  const parts = [
+    [0, 0.42, 0, 0.42, 0.42],
+    [0.16, 0.3, 0.1, 0.3, 0.3],
+    [-0.14, 0.34, -0.12, 0.32, 0.34],
+  ].map(([x, y, z, rr, ry], i) => {
+    const g = lump(11 + i, 0.16);
+    g.scale(rr, ry, rr);
+    g.translate(x, y, z);
+    return g;
+  });
+  const g = mergeGeometries(parts, false);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Ground cover: a low rounded mound, unit footprint. */
 function groundGeo() {
-  const g = new THREE.PlaneGeometry(1, 1);
-  g.rotateX(-Math.PI / 2);
-  g.translate(0, 0.15, 0);
+  const g = lump(7, 0.12);
+  g.scale(0.5, 0.1, 0.5);
+  g.translate(0, 0.06, 0);
+  g.computeVertexNormals();
   return g;
 }
 
@@ -47,7 +76,7 @@ function merge(geos) {
   return mergeGeometries(geos, false);
 }
 
-function instanced(geo, mat, items, colorFn) {
+function instanced(geo, mat, items, colorFn, cull = false) {
   if (!items.length) return null;
   const mesh = new THREE.InstancedMesh(geo, mat, items.length);
   const m = new THREE.Matrix4();
@@ -68,8 +97,25 @@ function instanced(geo, mat, items, colorFn) {
   if (colorFn) mesh.instanceColor.needsUpdate = true;
   mesh.castShadow = false;
   mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  if (cull) mesh.computeBoundingSphere();
+  mesh.frustumCulled = cull;
   return mesh;
+}
+
+// Planting is split into spatial chunks (CHUNK m in plan, by height band) so each InstancedMesh has a tight
+// bounding sphere and frustum culling skips the ones out of view (walk mode sees only a few at a time).
+const CHUNK = 60;
+const BANDS = [33, 100];   // podium and ground | tower floors and the Connect level | roofs
+function chunks(items) {
+  const map = new Map();
+  for (const it of items) {
+    const band = BANDS.findIndex((y) => it.y < y);
+    const key = `${Math.floor(it.x / CHUNK)},${Math.floor(it.z / CHUNK)},${band < 0 ? BANDS.length : band}`;
+    let l = map.get(key);
+    if (!l) map.set(key, (l = []));
+    l.push(it);
+  }
+  return [...map.values()];
 }
 
 /** Compound planting from vegetation_instances.json. Not part of the city toggle. */
@@ -77,9 +123,10 @@ export async function buildCompoundPlanting(scene, M, vegetation) {
   const all = await (vegetation || fetchJson('models/seven/vegetation_instances.json', { priority: 0 }));
   const g = new THREE.Group();
   g.name = 'CompoundPlanting';
-  const palmMat = new THREE.MeshStandardMaterial({ color: '#6e8f45', roughness: 0.8 });
-  const shrubMat = new THREE.MeshStandardMaterial({ color: '#4f6b38', roughness: 0.9 });
-  const groundMat = new THREE.MeshStandardMaterial({ color: '#5a7548', roughness: 0.95 });
+  // cutify: the tower interior cut boxes (Walk mode) discard planting inside them like the rest of the exterior
+  const palmMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#6e8f45', roughness: 0.8 }));
+  const shrubMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 }));
+  const groundMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_ground', color: '#5a7548', roughness: 0.95 }));
   const palms = [], shrubs = [], ground = [];
   for (const v of all) {
     const yaw = (v.x * 12.3 + v.z) % 6.28;
@@ -87,12 +134,19 @@ export async function buildCompoundPlanting(scene, M, vegetation) {
     else if (v.kind === 'shrub') shrubs.push({ x: v.x, y: v.y, z: v.z, sx: v.r, sy: v.h, sz: v.r, yaw });
     else ground.push({ x: v.x, y: v.y, z: v.z, sx: v.r * 1.4, sy: 1, sz: v.r * 1.4, yaw });
   }
-  const pm = instanced(palmGeo(), palmMat, palms);
-  const sm = instanced(shrubGeo(), shrubMat, shrubs, (c, it, i) => c.setHSL(0.26, 0.35, 0.22 + (i % 5) * 0.03));
-  const gm = instanced(groundGeo(), groundMat, ground);
-  for (const m of [pm, sm, gm]) if (m) g.add(m);
+  const leaf = (c, it) => c.setHSL(0.25 + (((it.x * 7.1 + it.z * 3.7) % 1 + 1) % 1) * 0.04, 0.38, 0.2 + (((it.x * 1.7 + it.z * 5.3) % 1 + 1) % 1) * 0.1);
+  const geos = { palm: palmGeo(), shrub: shrubGeo(), ground: groundGeo() };
+  const counts = { palms: palms.length, shrubs: shrubs.length, ground: ground.length, meshes: 0 };
+  for (const [items, geo, mat, colorFn, name] of [[palms, geos.palm, palmMat, null, 'veg_palms'], [shrubs, geos.shrub, shrubMat, leaf, 'veg_shrubs'], [ground, geos.ground, groundMat, null, 'veg_ground']]) {
+    for (const part of chunks(items)) {
+      const mesh = instanced(geo, mat, part, colorFn, true);
+      mesh.name = name;
+      g.add(mesh);
+      counts.meshes++;
+    }
+  }
   scene.add(g);
-  return { palms: palms.length, shrubs: shrubs.length, ground: ground.length };
+  return counts;
 }
 
 /** Parked cars and people. Shown only with the city. */
