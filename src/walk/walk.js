@@ -7,12 +7,16 @@ import { Minimap } from './minimap.js';
 import { InteriorManager } from '../interior/manager.js';
 import { localToWeb } from '../interior/tower.js';
 import { findStand } from '../interior/collide.js';
+import { loadPodium, buildPodiumLights } from './podium.js';
+import { Footsteps } from './audio.js';
+import { HEAD } from './ground.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
 // main.js calls update(dt) every frame while `owns` is true and skips OrbitControls.
 
 export const EYE = 1.7;
+const EYE_CROUCH = 1.05;
 const FLIGHT_S = 2.6;
 const CRUISE_Y = 260;
 const WALK_FOV = 70;
@@ -22,13 +26,22 @@ const PITCH_MAX = THREE.MathUtils.degToRad(85);
 const ESC_GRACE_MS = 300;
 export const WALK_SPEED = 1.6;
 export const SPRINT_SPEED = 4;
-const ACCEL = 10;
+const ACCEL = 10;      // 1/s, speeding up towards the input velocity
+const DECEL = 12;      // 1/s, slowing down with no input
+const CROUCH_K = 0.5;  // speed while crouched
+const JUMP_V = 4.2;    // m/s take-off speed (~0.68 m hop)
+const GRAVITY = 13;    // m/s^2
+const FALL_GAP = 0.5;  // ground this far below the feet starts a fall instead of a smoothed step down
+const DIP_K = 140;     // landing dip spring (1/s^2), critically damped
+const FOV_KICK = 7;    // extra degrees of field of view at full sprint
+const AMBIENT_IN = 0.9; // ambient light under the podium decks and inside the towers
 const HINT_MS = 5000;
 const EYE_RISE = 12;   // 1/s, eye follows steps up
 const EYE_FALL = 8;    // 1/s, eye follows steps down
-const BOB_AMP = 0.028; // m at walking pace
+const EYE_STAIR = 7;   // 1/s, eye follows the treads on a flight (one smooth ramp instead of a step per riser)
+const BOB_AMP = 0.02;  // m at walking pace
 const STAIR_SPEED_K = 0.6;  // horizontal speed on a flight of stairs
-const STAIR_BOB_K = 1.3;    // head bob on a flight of stairs
+const STAIR_BOB_K = 0.6;    // head bob on a flight of stairs (the treads already move the eye)
 const BOB_STRIDE = 0.75; // m per step
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
@@ -67,13 +80,14 @@ function walkAtSpot(ti, n) {
 }
 
 function loadSettings() {
-  const out = { sens: 1, speed: 1, bob: !reducedMotion() };
+  const out = { sens: 1, speed: 1, bob: !reducedMotion(), steps: true };
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
     if (raw) {
       if (raw.sens >= 0.4 && raw.sens <= 2) out.sens = raw.sens;
       if (raw.speed >= 0.75 && raw.speed <= 1.5) out.speed = raw.speed;
       if (typeof raw.bob === 'boolean') out.bob = raw.bob;
+      if (typeof raw.steps === 'boolean') out.steps = raw.steps;
     }
   } catch { /* private mode */ }
   return out;
@@ -113,6 +127,30 @@ export class WalkMode {
     this.floorLabel = null;
     this.entering = false;
     this.walkAt = parseWalkAt();
+    this.crouch = false;       // crouched now
+    this.crouchKey = false;    // C held (desktop)
+    this.crouchToggle = false; // crouch button (touch)
+    this.jumpReq = false;
+    this.bodyY = SPAWN.ground; // feet height; follows pos.h on the ground, ballistic in the air
+    this.vy = 0;
+    this.air = false;
+    this.eyeH = EYE;
+    this.dip = 0;
+    this.dipV = 0;
+    this.paused = false;
+    this.quietUnlock = false;
+    this.indoor = 0;
+    this.surf = { kind: 'street', covered: false };
+    this.surfT = 0;
+    this.stuckT = 0;
+    this.lastGood = { x: SPAWN.x, z: SPAWN.z, h: SPAWN.ground, in: null };
+    this.podium = null;
+    this.podiumP = null;
+    this.podLights = null;
+    this.ambient = new THREE.AmbientLight('#fff1dc', 0);
+    this.ambient.name = 'WalkAmbient';
+    this.steps = new Footsteps();
+    this.steps.setOn(this.settings.steps);
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -125,7 +163,9 @@ export class WalkMode {
   /** True while frames are still needed even if the camera did not change this frame. */
   get busy() {
     return !!this.flight || this.keys.size > 0 || this.stick.x !== 0 || this.stick.y !== 0 || this.vx * this.vx + this.vz * this.vz > 1e-4
-      || Math.abs(this.eyeY - this.pos.h - EYE) > 0.002 || this.bobAmp > 0.001;
+      || this.air || Math.abs(this.bodyY - this.pos.h) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
+      || Math.abs(this.dip) > 0.001 || this.bobAmp > 0.001 || Math.abs(this.camera.fov - this.fovTarget()) > 0.05
+      || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01;
   }
 
   buildHud() {
@@ -150,11 +190,35 @@ export class WalkMode {
         <label class="wk-row"><span>Walking speed <output data-out="speed"></output></span>
           <input type="range" data-set="speed" min="0.75" max="1.5" step="0.05"></label>
         <button type="button" class="wk-switch" data-set="bob" role="switch" aria-checked="true">Head bob</button>
+        <button type="button" class="wk-switch" data-set="steps" role="switch" aria-checked="true">Footsteps</button>
+      </div>
+      <div class="wk-pause" role="dialog" aria-label="Paused" aria-hidden="true" hidden>
+        <div class="wk-pause-card">
+          <h2>Paused</h2>
+          <dl class="wk-keys">
+            ${this.touch ? `
+            <dt>Left thumb</dt><dd>Walk</dd><dt>Drag</dt><dd>Look around</dd>
+            <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd>` : `
+            <dt>W A S D / arrows</dt><dd>Walk</dd><dt>Mouse</dt><dd>Look (click to capture)</dd>
+            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>Esc</dt><dd>Pause</dd>`}
+          </dl>
+          <p class="wk-pause-tip">Towers: in through the ground lobby, up the stairs; floor 20 has the sky bridges. The podium hall leads up the car ramps to every parking deck and the roof garden.</p>
+          <div class="wk-pause-row">
+            <button type="button" class="wk-btn wk-resume">Resume</button>
+            <button type="button" class="wk-btn wk-quit">Exit walk</button>
+          </div>
+        </div>
       </div>
       <div class="wk-reticle" aria-hidden="true"></div>
       ${this.touch ? `
       <div class="wk-look-zone"></div>
       <div class="wk-stick-zone"><div class="wk-stick" aria-hidden="true"><div class="wk-knob"></div></div></div>
+      <button type="button" class="wk-btn wk-round wk-jump" aria-label="Jump">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="wk-btn wk-round wk-crouch" aria-label="Crouch" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v13M6.5 12.5L12 18l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button type="button" class="wk-btn wk-round wk-sprint" aria-label="Run" aria-pressed="false">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="14.5" cy="4.5" r="2" fill="currentColor"/><path d="M5 20l3.5-4.5 2.5 1.5 1.5-5 3 3.5h3.5M8.5 9.5l3-2.5 3 1.5-2 5M4 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>` : ''}
@@ -163,7 +227,11 @@ export class WalkMode {
     const exit = root.querySelector('.wk-exit');
     exit.addEventListener('click', () => this.exit());
     this.wireSettings(root);
+    const pause = root.querySelector('.wk-pause');
+    root.querySelector('.wk-resume').addEventListener('click', () => this.resume(true));
+    root.querySelector('.wk-quit').addEventListener('click', () => { this.resume(false); this.exit(); });
     return {
+      pause, jump: root.querySelector('.wk-jump'), crouch: root.querySelector('.wk-crouch'),
       root, exit, hint: root.querySelector('.wk-hint'), floor: root.querySelector('.wk-floor'),
       map: root.querySelector('.wk-map canvas'), gear: root.querySelector('.wk-gear'), pop: root.querySelector('.wk-pop'),
       lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
@@ -177,6 +245,7 @@ export class WalkMode {
     const sens = pop.querySelector('[data-set="sens"]');
     const speed = pop.querySelector('[data-set="speed"]');
     const bob = pop.querySelector('[data-set="bob"]');
+    const steps = pop.querySelector('[data-set="steps"]');
     const paint = () => {
       const st = this.settings;
       sens.value = String(st.sens);
@@ -185,6 +254,8 @@ export class WalkMode {
       pop.querySelector('[data-out="speed"]').textContent = `${(WALK_SPEED * st.speed).toFixed(1)} m/s`;
       bob.classList.toggle('on', st.bob);
       bob.setAttribute('aria-checked', st.bob ? 'true' : 'false');
+      steps.classList.toggle('on', st.steps);
+      steps.setAttribute('aria-checked', st.steps ? 'true' : 'false');
     };
     const save = () => {
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* private mode */ }
@@ -193,6 +264,12 @@ export class WalkMode {
     sens.addEventListener('input', () => { this.settings.sens = +sens.value; save(); });
     speed.addEventListener('input', () => { this.settings.speed = +speed.value; save(); });
     bob.addEventListener('click', () => { this.settings.bob = !this.settings.bob; save(); });
+    steps.addEventListener('click', () => {
+      this.settings.steps = !this.settings.steps;
+      this.steps.setOn(this.settings.steps);
+      if (this.settings.steps) this.steps.wake();
+      save();
+    });
     const close = () => {
       pop.classList.remove('open');
       pop.setAttribute('aria-hidden', 'true');
@@ -202,7 +279,7 @@ export class WalkMode {
     const onOutside = (e) => { if (!pop.contains(e.target) && !gear.contains(e.target)) close(); };
     gear.addEventListener('click', () => {
       if (pop.classList.contains('open')) { close(); return; }
-      if (document.pointerLockElement) document.exitPointerLock();
+      if (document.pointerLockElement) { this.quietUnlock = true; document.exitPointerLock(); }
       paint();
       pop.classList.add('open');
       pop.setAttribute('aria-hidden', 'false');
@@ -234,8 +311,30 @@ export class WalkMode {
     if (this.owns || this.entering) return;
     if (!this.interior) this.interior = new InteriorManager(this.host);
     this.interior.setVisible(true);
+    this.steps.wake();
+    this.loadPodium();
+    if (this.podLights) this.podLights.visible = true;
+    this.host.scene.add(this.ambient);
     if (this.walkAt) { this.enterAt(this.walkAt); return; }
     this.startEnter(null);
+  }
+
+  /** Podium layers (decks, ramps, hall) for the ground collision, and the fake ceiling lights. Loads once. */
+  loadPodium() {
+    if (this.podiumP) return this.podiumP;
+    this.podiumP = loadPodium()
+      .then((p) => {
+        this.podium = p;
+        if (this.ground) this.ground.setPodium(p);
+        this.podLights = buildPodiumLights(p);
+        this.podLights.visible = this.owns;
+        this.host.scene.add(this.podLights);
+        if (this.minimap) this.minimap.setPodium(p);
+        this.host.requestRender();
+        return p;
+      })
+      .catch((err) => { console.warn('podium layers', err); this.podiumP = null; return null; });
+    return this.podiumP;
   }
 
   /** ?walkat entry: load that tower's interior first, then fly to the chosen level. */
@@ -268,6 +367,7 @@ export class WalkMode {
     controls.enabled = false;
     if (!this.ground) this.ground = createGround(this.host.isCityOn());
     this.ground.setCity(this.host.isCityOn());
+    if (this.podium) this.ground.setPodium(this.podium);
     if (spot) {
       this.pos.x = spot.x; this.pos.z = spot.z; this.pos.h = spot.h;
     } else {
@@ -275,6 +375,9 @@ export class WalkMode {
       this.pos.x = SPAWN.x; this.pos.z = SPAWN.z; this.pos.h = h === h ? h : SPAWN.ground;
     }
     this.eyeY = this.pos.h + EYE;
+    this.bodyY = this.pos.h; this.vy = 0; this.air = false; this.eyeH = EYE; this.dip = 0; this.dipV = 0;
+    this.setCrouch(false);
+    this.lastGood = { x: this.pos.x, z: this.pos.z, h: this.pos.h, in: this.interior.in };
     this.bobAmp = 0;
     this.yaw = SPAWN.yaw; this.pitch = SPAWN.pitch;
     camera.near = WALK_NEAR; camera.far = WALK_FAR; camera.updateProjectionMatrix();
@@ -294,23 +397,25 @@ export class WalkMode {
     this.vz = 0;
     this.applyCamera(0);
     if (!this.minimap) this.minimap = new Minimap(this.ground, this.hud.map);
+    if (this.podium) this.minimap.setPodium(this.podium);
     this.minimap.last = '';
     this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
     if (this.touch) {
       this.detachInput = attachTouch(this);
-      this.showHint('Left thumb to walk · drag to look around');
+      this.showHint('Left thumb to walk · drag to look · jump and crouch buttons on the right');
     } else {
       this.detachInput = attachDesktop(this, this.host.canvas);
-      this.showHint('Click to look around · W A S D to move · Shift to run · Esc to exit');
+      this.showHint('Click to look around · W A S D to move · Shift run · Space jump · C crouch · Esc pause');
     }
     this.host.requestRender();
   }
 
   exit() {
     if (!this.active) return;
+    this.resume(false);
     this.active = false;
     if (this.detachInput) { this.detachInput(); this.detachInput = null; }
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (document.pointerLockElement) { this.quietUnlock = true; document.exitPointerLock(); }
     this.hud.hint.classList.remove('show');
     this.closeSettings();
     clearTimeout(this.hintTimer);
@@ -336,6 +441,9 @@ export class WalkMode {
     this.fogMix = 0;
     this.saved = null;
     if (this.interior) this.interior.setVisible(false);
+    if (this.podLights) this.podLights.visible = false;
+    this.ambient.intensity = 0;
+    this.ambient.removeFromParent();
     this.hud.root.hidden = true;
     this.hud.floor.hidden = true;
     this.floorLabel = null;
@@ -392,39 +500,164 @@ export class WalkMode {
       return true;
     }
     if (!this.active) return false;
-    this.stepMove(dt);
+    if (!this.paused) this.stepMove(dt);
     const shown = this.interior ? this.interior.update(this.pos, dt) : false;
     this.updateFloorLabel();
-    const changed = this.applyCamera(this.stepEye(dt));
-    if (changed) this.minimap.draw(this.pos.x, this.pos.z, this.yaw);
+    this.updateSurface(dt);
+    const fov = this.stepFov(dt);
+    const changed = this.applyCamera(this.stepEye(dt)) || fov;
+    if (changed || shown) this.minimap.draw(this.pos.x, this.pos.z, this.yaw, this.mapLevel());
     return changed || shown;
   }
 
   /** HUD label such as "Floor 14 · Imperial"; hidden on the street. */
   updateFloorLabel() {
-    const text = this.interior ? this.interior.label(this.pos) : '';
+    const text = this.interior ? this.interior.label(this.pos, this.ground) : '';
     if (text === this.floorLabel) return;
     this.floorLabel = text;
     this.hud.floor.textContent = text;
     this.hud.floor.hidden = !text;
   }
 
-  /** Smooth the eye onto ground + EYE and return the head-bob offset. */
+  /**
+   * Feet, eye height and head bob. On the ground the feet follow pos.h (smoothed steps); a jump or a drop of more
+   * than FALL_GAP is ballistic, and the landing dips the eye on a critically damped spring. Returns the bob offset;
+   * sets this.eyeY.
+   */
   stepEye(dt) {
-    const target = this.pos.h + EYE;
-    const d = target - this.eyeY;
-    this.eyeY += d * (1 - Math.exp(-(d > 0 ? EYE_RISE : EYE_FALL) * dt));
-    if (Math.abs(target - this.eyeY) < 0.002) this.eyeY = target;
+    const ground = this.pos.h;
+    const onStairs = !!(this.interior && this.interior.stairs);
+    if (this.jumpReq) {
+      this.jumpReq = false;
+      if (!this.air && !this.crouch && !this.paused) { this.air = true; this.vy = JUMP_V; }
+    }
+    if (!this.air && this.bodyY - ground > FALL_GAP) { this.air = true; this.vy = 0; }
+    if (this.air) {
+      this.vy -= GRAVITY * dt;
+      this.bodyY += this.vy * dt;
+      if (this.bodyY <= ground) {
+        const impact = -this.vy;
+        this.bodyY = ground;
+        this.vy = 0;
+        this.air = false;
+        if (impact > 1) {
+          this.dipV -= Math.min(2.4, impact * 0.32);
+          this.steps.land(this.stepKind(), impact);
+        }
+      }
+    } else {
+      const d = ground - this.bodyY;
+      const rate = onStairs ? EYE_STAIR : d > 0 ? EYE_RISE : EYE_FALL;
+      this.bodyY += d * (1 - Math.exp(-rate * dt));
+      if (Math.abs(d) < 0.002) this.bodyY = ground;
+    }
+    const eyeT = this.crouch ? EYE_CROUCH : EYE;
+    this.eyeH += (eyeT - this.eyeH) * (1 - Math.exp(-10 * dt));
+    if (Math.abs(eyeT - this.eyeH) < 0.002) this.eyeH = eyeT;
+    // landing dip: x'' = -k x - 2 sqrt(k) x'
+    const h = Math.min(dt, 1 / 30);
+    this.dipV += (-DIP_K * this.dip - 2 * Math.sqrt(DIP_K) * this.dipV) * h;
+    this.dip += this.dipV * h;
+    if (Math.abs(this.dip) < 0.0005 && Math.abs(this.dipV) < 0.005) { this.dip = 0; this.dipV = 0; }
+    this.eyeY = this.bodyY + this.eyeH + this.dip;
+
     const speed = Math.hypot(this.vx, this.vz);
-    if (this.settings.bob && speed > 0.2) {
+    if (!this.air && speed > 0.2) {
+      const before = this.bobPhase;
       this.bobPhase += (2 * Math.PI * Math.min(speed / BOB_STRIDE, 2.6) / 2) * dt;
-      const k = this.interior && this.interior.stairs ? STAIR_BOB_K : 1;
-      this.bobAmp += (BOB_AMP * k * Math.min(1.5, speed / (WALK_SPEED * (k > 1 ? STAIR_SPEED_K : 1))) - this.bobAmp) * (1 - Math.exp(-6 * dt));
+      if (Math.floor(before / Math.PI) !== Math.floor(this.bobPhase / Math.PI)) this.steps.step(this.stepKind(), speed / WALK_SPEED * (this.crouch ? 0.5 : 0.8));
+      if (this.settings.bob) {
+        const k = onStairs ? STAIR_BOB_K : this.crouch ? 0.6 : 1;
+        const pace = Math.min(1.4, speed / WALK_SPEED) ** 0.7;
+        this.bobAmp += (BOB_AMP * k * pace - this.bobAmp) * (1 - Math.exp(-6 * dt));
+      } else this.bobAmp = 0;
     } else {
       this.bobAmp *= Math.exp(-8 * dt);
       if (this.bobAmp < 0.001) this.bobAmp = 0;
     }
     return Math.abs(Math.sin(this.bobPhase)) * this.bobAmp * 2 - this.bobAmp;
+  }
+
+  /** Footstep surface under the walker. */
+  stepKind() {
+    const it = this.interior;
+    if (it && it.stairs) return 'stairs';
+    if (it && (it.in || it.bridge)) return 'tile';
+    return this.surf.kind;
+  }
+
+  /** Every 0.25 s: footstep surface and indoor light (podium decks overhead, or inside a tower). */
+  updateSurface(dt) {
+    this.surfT -= dt;
+    if (this.surfT <= 0) {
+      this.surfT = 0.25;
+      this.surf = this.ground ? this.ground.surface(this.pos.x, this.pos.z, this.pos.h) : { kind: 'street', covered: false };
+      const it = this.interior;
+      this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : this.surf.covered ? 1 : 0;
+    }
+    const t = this.indoor * AMBIENT_IN;
+    this.ambient.intensity += (t - this.ambient.intensity) * (1 - Math.exp(-3 * dt));
+    if (Math.abs(t - this.ambient.intensity) < 0.005) this.ambient.intensity = t;
+  }
+
+  fovTarget() {
+    const sp = Math.hypot(this.vx, this.vz);
+    const k = THREE.MathUtils.clamp((sp - WALK_SPEED * 1.15) / (SPRINT_SPEED - WALK_SPEED * 1.15), 0, 1);
+    return WALK_FOV + (reducedMotion() ? 0 : FOV_KICK * k);
+  }
+
+  /** Sprint FOV kick. Returns true when the projection changed. */
+  stepFov(dt) {
+    const cam = this.camera;
+    const t = this.fovTarget();
+    if (Math.abs(cam.fov - t) < 0.01) return false;
+    cam.fov += (t - cam.fov) * (1 - Math.exp(-6 * dt));
+    cam.updateProjectionMatrix();
+    return true;
+  }
+
+  /** Crouch on/off. Standing up waits until there is head room. */
+  setCrouch(on) {
+    if (!on && this.crouch && this.ground && this.ground.headroom(this.pos.x, this.pos.z, this.pos.h) < HEAD) return;
+    this.crouch = on;
+    if (this.ground) this.ground.setCrouch(on);
+    if (this.hud.crouch) {
+      this.hud.crouch.classList.toggle('on', on);
+      this.hud.crouch.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  /** Esc / pointer-lock release: freeze movement and show the controls card. */
+  pause() {
+    if (!this.active || this.paused) return;
+    this.paused = true;
+    this.keys.clear();
+    this.sprintKey = false;
+    this.crouchKey = false;
+    this.hud.pause.hidden = false;
+    this.hud.pause.setAttribute('aria-hidden', 'false');
+    this.hud.root.classList.add('paused');
+    this.hud.pause.querySelector('.wk-resume').focus({ preventScroll: true });
+    this.host.requestRender();
+  }
+
+  resume(lock) {
+    if (!this.paused) return;
+    this.paused = false;
+    this.hud.pause.hidden = true;
+    this.hud.pause.setAttribute('aria-hidden', 'true');
+    this.hud.root.classList.remove('paused');
+    if (lock && !this.touch && this.host.canvas.requestPointerLock) {
+      try { const p = this.host.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* drag-to-look still works */ }
+    }
+    this.host.requestRender();
+  }
+
+  /** Minimap level: the tower level plan, or the podium deck, the walker is on. */
+  mapLevel() {
+    const it = this.interior;
+    if (it && it.in) return { ti: it.in, k: it.in.levelIndexAt(this.pos.h) };
+    return { h: this.pos.h };
   }
 
   /** Input as { x: strafe right, z: forward }, length <= 1. */
@@ -434,23 +667,56 @@ export class WalkMode {
     let z = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0) + this.stick.y;
     const len = Math.hypot(x, z);
     if (len > 1) { x /= len; z /= len; }
-    return { x, z, sprint: this.sprintKey || this.sprintToggle };
+    return { x, z, sprint: (this.sprintKey || this.sprintToggle) && !this.crouch };
   }
 
   stepMove(dt) {
+    const wantCrouch = this.crouchKey || this.crouchToggle;
+    if (wantCrouch !== this.crouch) this.setCrouch(wantCrouch);
     const inp = this.readInput();
     const onStairs = !!(this.interior && this.interior.stairs);
-    const speed = (inp.sprint ? SPRINT_SPEED : WALK_SPEED) * this.settings.speed * (onStairs ? STAIR_SPEED_K : 1);
+    const speed = (inp.sprint ? SPRINT_SPEED : WALK_SPEED) * this.settings.speed * (onStairs ? STAIR_SPEED_K : 1) * (this.crouch ? CROUCH_K : 1);
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
     // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw) in web XZ
     const tvx = (-sy * inp.z + cy * inp.x) * speed;
     const tvz = (-cy * inp.z - sy * inp.x) * speed;
-    const a = 1 - Math.exp(-ACCEL * dt);
+    // less grip in the air
+    const a = 1 - Math.exp(-(inp.x || inp.z ? ACCEL : DECEL) * (this.air ? 0.25 : 1) * dt);
     this.vx += (tvx - this.vx) * a;
     this.vz += (tvz - this.vz) * a;
-    if (!inp.x && !inp.z && this.vx * this.vx + this.vz * this.vz < 1e-4) { this.vx = 0; this.vz = 0; return; }
+    if (!inp.x && !inp.z && this.vx * this.vx + this.vz * this.vz < 1e-4) { this.vx = 0; this.vz = 0; this.stuckT = 0; return; }
+    const x0 = this.pos.x, z0 = this.pos.z;
     this.moveBy(this.vx * dt, this.vz * dt);
+    // wall sliding keeps the velocity along the wall only
+    if (dt > 0) {
+      const mx = (this.pos.x - x0) / dt, mz = (this.pos.z - z0) / dt;
+      if (this.bumped) { this.vx = mx; this.vz = mz; }
+    }
+    this.guard(inp, x0, z0, dt);
+  }
+
+  /** Never keep a NaN height; if pressing a direction moves nothing and the spot itself is not standable, step out. */
+  guard(inp, x0, z0, dt) {
+    const p = this.pos;
+    const it = this.interior;
+    if (!(p.h === p.h) || !(p.x === p.x)) {
+      const g = this.lastGood;
+      p.x = g.x; p.z = g.z; p.h = g.h;
+      if (it) { it.in = g.in; it.bridge = null; }
+      return;
+    }
+    const moved = Math.hypot(p.x - x0, p.z - z0) > 1e-4;
+    if (moved || !(inp.x || inp.z)) {
+      this.stuckT = 0;
+      if (moved) this.lastGood = { x: p.x, z: p.z, h: p.h, in: it ? it.in : null };
+      return;
+    }
+    this.stuckT += dt;
+    if (this.stuckT < 0.4 || !it || this.noclip || it.valid(p, this.ground)) return;
+    this.stuckT = 0;
+    const spot = it.rescue(p, this.ground);
+    if (spot) { p.x = spot.x; p.z = spot.z; p.h = spot.h; }
   }
 
   moveBy(dx, dz) {
@@ -469,6 +735,7 @@ export class WalkMode {
     if (performance.now() - this.lockReleasedAt < ESC_GRACE_MS) return;
     e.preventDefault();
     if (this.hud.pop.classList.contains('open')) { this.closeSettings(); this.hud.gear.focus({ preventScroll: true }); return; }
-    this.exit();
+    if (this.paused) this.resume(true);
+    else this.pause();
   }
 }

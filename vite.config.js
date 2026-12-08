@@ -27,7 +27,7 @@ function assetPipeline() {
       if (!publicDir || !existsSync(publicDir)) return;
       for (const file of walk(publicDir)) {
         const rel = relative(publicDir, file).split(sep).join('/');
-        if (!/\.(glb|hdr|json|webp)$/i.test(rel)) continue;
+        if (!/\.(glb|hdr|json|webp|bin)$/i.test(rel)) continue;
         const buf = readFileSync(file);
         hashed.set(rel, createHash('sha256').update(buf).digest('hex').slice(0, 12));
       }

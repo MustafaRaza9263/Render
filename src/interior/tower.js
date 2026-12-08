@@ -11,6 +11,7 @@ const PLANS = ['gnd', 'typ', 'conn'];
 const MAT_KEYS = ['wall', 'col', 'liftDoor', 'floor', 'ceil'];
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
+const _bq = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -139,8 +140,11 @@ export class TowerInterior {
     return true;
   }
 
-  /** Fill `out` (array of Matrix4) with world -> unit-cube matrices for the GLB cut boxes. Returns the count. */
-  cutMatrices(out, max) {
+  /**
+   * Fill `out` (array of Matrix4) with world -> unit-cube matrices for the GLB cut boxes: the data `cuts`, then one
+   * doorway box at each Connect-floor bridge deck end that touches this tower. Returns the count.
+   */
+  cutMatrices(out, max, decks = []) {
     const fr = this.data.frame;
     _q.setFromAxisAngle(Y_AXIS, -THREE.MathUtils.degToRad(fr.a));
     let n = 0;
@@ -151,6 +155,17 @@ export class TowerInterior {
       _p.set(w.x, (c.y0 + c.y1) / 2, w.z);
       _s.set((r[2] - r[0]) / 2, (c.y1 - c.y0) / 2, (r[3] - r[1]) / 2);
       out[n].compose(_p, _q, _s).invert();
+      n++;
+    }
+    for (const dk of decks) {
+      const end = dk.link.indexOf(this.id);
+      if (end < 0 || n >= max) continue;
+      // 1.6 m deep doorway box centred on the deck end, deck width less the rails, floor + 0.05 .. 2.6 m
+      const [x, z] = end === 0 ? dk.a : dk.b;
+      _p.set(x, dk.y + 1.325, z);
+      _bq.setFromAxisAngle(Y_AXIS, -Math.atan2(dk.tz, dk.tx));
+      _s.set(0.8, 1.275, dk.w / 2 - 0.4);
+      out[n].compose(_p, _bq, _s).invert();
       n++;
     }
     return n;

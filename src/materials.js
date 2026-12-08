@@ -237,9 +237,9 @@ function worldTile(mat, scale) {
  *  uCutM[i] maps world space onto the box's unit cube [-1, 1]^3. Shared by every real material, so
  *  changing the values never recompiles anything. uCutN = 0 turns it off. */
 export const CUT = {
-  MAX: 6,
+  MAX: 10,
   uCutN: { value: 0 },
-  uCutM: { value: Array.from({ length: 6 }, () => new THREE.Matrix4()) },
+  uCutM: { value: Array.from({ length: 10 }, () => new THREE.Matrix4()) },
 };
 
 function cutify(mat) {

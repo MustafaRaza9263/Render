@@ -1,5 +1,6 @@
 // Keyboard + mouse for walk mode on fine-pointer devices.
 // Click the canvas to capture the mouse (pointer lock). Dragging with the button held also looks around.
+// Shift sprint, Space jump, C (hold) crouch. Ctrl is not used for crouch: Ctrl+W would close the tab.
 
 const KEYMAP = {
   KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b',
@@ -22,22 +23,32 @@ export function attachDesktop(walk, canvas) {
       walk.host.requestRender();
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       walk.sprintKey = true;
+    } else if (e.code === 'Space') {
+      if (!e.repeat) walk.jumpReq = true;
+      e.preventDefault();
+      walk.host.requestRender();
+    } else if (e.code === 'KeyC') {
+      walk.crouchKey = true;
+      e.preventDefault();
+      walk.host.requestRender();
     }
   };
   const onKeyUp = (e) => {
     const k = KEYMAP[e.code];
     if (k) walk.keys.delete(k);
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') walk.sprintKey = false;
+    if (e.code === 'KeyC') { walk.crouchKey = false; walk.host.requestRender(); }
   };
   const clear = () => {
     walk.keys.clear();
     walk.sprintKey = false;
+    walk.crouchKey = false;
     press = null;
   };
   const locked = () => document.pointerLockElement === canvas;
 
   const onDown = (e) => {
-    if (!walk.active || e.pointerType === 'touch' || e.button !== 0 || locked()) return;
+    if (!walk.active || walk.paused || e.pointerType === 'touch' || e.button !== 0 || locked()) return;
     press = { x: e.clientX, y: e.clientY, dragged: false };
   };
   const onMove = (e) => {
@@ -63,7 +74,12 @@ export function attachDesktop(walk, canvas) {
   };
   const onLockChange = () => {
     const on = locked();
-    if (!on) walk.lockReleasedAt = performance.now();
+    if (!on) {
+      walk.lockReleasedAt = performance.now();
+      // Esc while the mouse is captured releases it: show the pause card (not after our own release for the settings popup)
+      if (walk.active && !walk.quietUnlock) walk.pause();
+    }
+    walk.quietUnlock = false;
     walk.hud.root.classList.toggle('locked', on);
     walk.host.requestRender();
   };

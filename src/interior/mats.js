@@ -8,12 +8,44 @@ export function interiorMaterials() {
   const std = (p) => new THREE.MeshStandardMaterial(p);
   MATS = {
     wall: std({ name: 'in_wall', color: '#ebe6dd', roughness: 0.9, metalness: 0 }),
-    floor: std({ name: 'in_floor', color: '#d6d0c6', roughness: 0.42, metalness: 0 }),
+    floor: tiled(std({ name: 'in_floor', color: '#d6d0c6', roughness: 0.42, metalness: 0 }), 0.6),
     ceil: std({ name: 'in_ceiling', color: '#f3f0ea', roughness: 0.95, metalness: 0, emissive: '#fff4e2', emissiveIntensity: 0.12 }),
     col: std({ name: 'in_column', color: '#d9d4cb', roughness: 0.85, metalness: 0 }),
     liftDoor: std({ name: 'in_lift_door', color: '#a9adb1', roughness: 0.32, metalness: 0.85 }),
-    stair: std({ name: 'in_stair', color: '#cdc7bc', roughness: 0.8, metalness: 0 }),
+    stair: tiled(std({ name: 'in_stair', color: '#cdc7bc', roughness: 0.8, metalness: 0 }), 0.3),
     rail: std({ name: 'in_rail', color: '#3b3f44', roughness: 0.35, metalness: 0.7 }),
   };
   return MATS;
+}
+
+/**
+ * Floor tiles without a texture: grout lines every `size` metres in world XZ (so tiles line up across merged boxes
+ * and instanced levels), with a slight per-tile shade so the floor reads as stone tiles. Horizontal faces only.
+ */
+function tiled(mat, size) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTile = { value: size };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTileW;\nvarying float vTileUp;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 _tw = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        _tw = instanceMatrix * _tw;
+      #endif
+      vTileW = (modelMatrix * _tw).xyz;
+      vTileUp = abs(normal.y);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTileW;\nvarying float vTileUp;\nuniform float uTile;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      if (vTileUp > 0.9) {
+        vec2 tq = vTileW.xz / uTile;
+        vec2 tf = abs(fract(tq) - 0.5);
+        float grout = smoothstep(0.485, 0.497, max(tf.x, tf.y));
+        vec2 id = floor(tq);
+        float shade = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
+        diffuseColor.rgb *= (0.95 + 0.07 * shade) * (1.0 - 0.28 * grout);
+      }`);
+  };
+  mat.customProgramCacheKey = () => `tile${size}`;
+  return mat;
 }
