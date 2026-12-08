@@ -8,6 +8,7 @@ import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, RADIUS_I
 import { SHAFT } from './raster.js';
 import { doorCutMatrices } from '../walk/podium.js';
 import { stairAt, stairRamp, treadAt } from './stairs.js';
+import { liftLocal, inCar } from './liftspec.js';
 
 // Lazy loading, residency and drawing of tower interiors for Walk mode.
 // A tower loads when the walker comes within LOAD_DIST of its plan hull, builds on idle time,
@@ -68,6 +69,9 @@ export class InteriorManager {
     this.bridge = null; // Connect-floor bridge deck the walker is on, or null
     this.decks = [];
     this.doorCuts = doorCutMatrices();
+    this.ride = null;     // PR-5: lift car the walker rides (travelling), or null
+    this.liftCar = null;  // lift car the walker stands in (any state), or null
+    this.liftEvents = []; // PR-5 lift events since walk.js last took them (ding, open, close, depart)
     this.groundRef = null; // walk.js ground (createGround), for the door nudge (move() hands street exits to it)
     // Entrance passages of every tower, so a street walker cannot walk into one before that tower has been built.
     this.gates = [];
@@ -154,6 +158,7 @@ export class InteriorManager {
       changed = this.updateCut() || changed;
     }
     if (this.stepDoors(pos, dt)) changed = true;
+    if (this.stepLifts(pos, dt)) changed = true;
     for (const r of this.towers.values()) if (r.ti && r.ti.showAround(pos.h)) changed = true;
     return changed;
   }
@@ -181,8 +186,51 @@ export class InteriorManager {
   }
 
   get doorsBusy() {
-    for (const r of this.towers.values()) if (r.ti && r.ti.doorsBusy) return true;
+    for (const r of this.towers.values()) if (r.ti && (r.ti.doorsBusy || (r.ti.lifts && r.ti.lifts.busy))) return true;
     return false;
+  }
+
+  /**
+   * PR-5: advance the lift cars of the built towers. The walker in a travelling car rides with it (pos.h = car floor); the
+   * levels around the walker are re-instanced by showAround as the car passes them. True when anything visible changed.
+   */
+  stepLifts(pos, dt) {
+    let moved = false;
+    this.ride = null;
+    this.liftCar = null;
+    for (const r of this.towers.values()) {
+      const ti = r.ti;
+      if (!ti || !ti.lifts) continue;
+      let body = null;
+      if (ti === this.in) {
+        const q = webToLocal(ti.data.frame, pos.x, pos.z);
+        body = { u: q.u, v: q.v, r: RADIUS_IN, k: ti.levelIndexAt(pos.h), y: pos.h };
+      }
+      const ev = ti.lifts.step(dt, body);
+      for (const e of ev) this.liftEvents.push({ ...e, ti, here: !!body && (e.car.rider || Math.abs(e.car.y - pos.h) < 3) });
+      if (ti.lifts.moved) moved = true;
+      if (!body) continue;
+      const c = ti.lifts.carHolding(body.u, body.v, -0.05);
+      if (!c) continue;
+      if (c.state === 'moving' && c.rider) { this.ride = c; pos.h = c.y; this.liftCar = c; }
+      else if (Math.abs(ti.data.levels[c.k].y - pos.h) < 0.05) this.liftCar = c;
+    }
+    if (this.liftEvents.length > 16) this.liftEvents.splice(0, this.liftEvents.length - 16);
+    return moved;
+  }
+
+  /** PR-5: lift call panel or car the walker faces / stands in: { ti, k, car, kind: 'call' | 'car' | 'riding', dist } or null. */
+  liftFocus(pos, yaw) {
+    const ti = this.in;
+    if (!ti || !ti.lifts || this.stairK >= 0) return null;
+    const k = ti.levelIndexAt(pos.h);
+    const fr = ti.data.frame;
+    const q = webToLocal(fr, pos.x, pos.z);
+    const a = THREE.MathUtils.degToRad(fr.a), c = Math.cos(a), s = Math.sin(a);
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    if (this.ride) return { ti, k, car: this.ride, kind: 'riding', dist: 0 };
+    const hit = ti.lifts.focus(k, q.u, q.v, fx * c + fz * s, -fx * s + fz * c);
+    return hit ? { ti, k, ...hit } : null;
   }
 
   /**
@@ -257,6 +305,14 @@ export class InteriorManager {
   /** Try one small move to (nx, nz). Mutates pos and returns true when it was accepted. */
   step(pos, nx, nz, ground) {
     if (this.bridge) return this.stepBridge(pos, nx, nz);
+    if (this.ride && this.in) {
+      // riding: only the car floor (the walker never leaves a travelling car)
+      const q = webToLocal(this.in.data.frame, nx, nz);
+      const s = this.ride.s, l = liftLocal(s, q.u, q.v);
+      if (!inCar(s, l.d, l.w, RADIUS_IN)) return false;
+      pos.x = nx; pos.z = nz; pos.h = this.ride.y;
+      return true;
+    }
     const cur = this.in;
     if (cur) {
       const q = webToLocal(cur.data.frame, nx, nz);
@@ -318,6 +374,7 @@ export class InteriorManager {
   valid(pos, ground) {
     if (this.bridge) return onDeck(this.bridge, pos.x, pos.z);
     const ti = this.in;
+    if (ti && this.ride) { const q = webToLocal(ti.data.frame, pos.x, pos.z); const l = liftLocal(this.ride.s, q.u, q.v); return inCar(this.ride.s, l.d, l.w); }
     if (ti) {
       const q = webToLocal(ti.data.frame, pos.x, pos.z);
       const h = standAt(ti, ti.levelIndexAt(pos.h), q.u, q.v, pos.h);
@@ -373,6 +430,12 @@ export class InteriorManager {
     const ti = this.in;
     if (!ti) return ground ? podiumLabel(pos, ground) : '';
     const L = ti.data.levels;
+    const lc = this.liftCar;
+    if (lc && ti.lifts && ti.lifts.cars.includes(lc)) {
+      const tag = lc.tag.split('|');
+      const arrow = tag[1] === '1' ? ' ▲' : tag[1] === '-1' ? ' ▼' : '';
+      return `${lc.s.name} · ${tag[0] === 'G' ? 'Ground' : tag[0]}${arrow} · ${ti.name}`;
+    }
     if (this.stairK >= 0 && this.stairK + 1 < L.length) {
       const nm = (n) => (n === 'R' ? 'Roof' : String(n));
       return `Stairs · ${nm(L[this.stairK].n)}–${nm(L[this.stairK + 1].n)} · ${ti.name}`;

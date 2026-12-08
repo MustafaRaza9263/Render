@@ -1,4 +1,4 @@
-import { CELL, OPEN, PASSAGE, APRON, entryLegs, cmRect } from './raster.js';
+import { CELL, OPEN, WALL, PASSAGE, APRON, entryLegs, cmRect } from './raster.js';
 import { stairAt, stairHeight, inTread, DIV } from './stairs.js';
 
 // Walker collision against a tower's plan raster. Pure math, no three.js.
@@ -66,7 +66,7 @@ function floorAt(ti, k, u, v) {
   const p = L && L.plan ? ti.plans[L.plan] : null;
   if (!p) return NaN;
   const c = cellVal(p.grid, u, v);
-  if (!walkable(c)) return NaN;
+  if (!walkable(c)) return c === WALL && ti.liftFloor ? ti.liftFloor(k, u, v) : NaN;   // PR-5: a lift car standing at k, its open doorway
   return c === PASSAGE || c === APRON ? passageH(passageInfo(ti.data), u, v) : L.y;
 }
 

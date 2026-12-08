@@ -5,6 +5,7 @@ import { buildPlan } from './build.js';
 import { interiorMaterials } from './mats.js';
 import { buildStairs } from './stairs.js';
 import { PlanDoors } from './doors.js';
+import { TowerLifts } from './lifts.js';
 
 // One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
@@ -44,6 +45,7 @@ export class TowerInterior {
     this.stairs = [];  // [{ bases: [pair base y], meshes: [InstancedMesh] }] one per stair riser layout
     this.extra = [];   // stair meshes drawn once (bottom slabs, podium shaft walls, roof head rooms)
     this.doors = {};   // kind -> PlanDoors (PR-4 door leaves)
+    this.lifts = null; // TowerLifts (PR-5 cars, landing doors, indicators)
     this.shown = -2;
     this.ready = false;
   }
@@ -84,6 +86,8 @@ export class TowerInterior {
       this.doors[kind] = new PlanDoors(this.data.plans[kind], geos.drawnDoors, levels, levels.map((li) => L[li].y), this.group, `${this.id}_${kind}`, keep);
       await yieldFn();
     }
+    this.lifts = new TowerLifts(this.data, this.group);
+    await yieldFn();
     const sb = buildStairs(this.data);
     for (const v of sb.variants) {
       const meshes = [];
@@ -124,7 +128,8 @@ export class TowerInterior {
     if (!this.ready) return false;
     const k = this.levelIndexAt(h);
     const doors = this.writeDoors(k);
-    if (k === this.shown) return doors;
+    const lifts = this.lifts ? this.lifts.write(k, h) : false;
+    if (k === this.shown) return doors || lifts;
     this.shown = k;
     const L = this.data.levels;
     for (const p of Object.values(this.plans)) {
@@ -164,6 +169,11 @@ export class TowerInterior {
       changed = changed || before;
     }
     return changed;
+  }
+
+  /** PR-5: floor height of a lift spot (car floor or open doorway) on level index k at local (u, v); NaN otherwise. */
+  liftFloor(k, u, v) {
+    return this.lifts ? this.lifts.floorAt(k, u, v, this.data.levels[k].y) : NaN;
   }
 
   /** PlanDoors of level index k, or null. */
@@ -239,6 +249,7 @@ export class TowerInterior {
     for (const s of this.stairs) for (const mesh of s.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
     for (const mesh of this.extra) mesh.geometry.dispose();
     for (const pd of Object.values(this.doors)) pd.dispose();
+    if (this.lifts) { this.lifts.dispose(); this.lifts = null; }
     this.doors = {};
     this.stairs = [];
     this.extra = [];
