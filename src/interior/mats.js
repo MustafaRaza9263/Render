@@ -15,19 +15,24 @@ export function interiorMaterials() {
     col: std({ name: 'in_column', color: '#d9d4cb', roughness: 0.85, metalness: 0 }),
     frame: std({ name: 'in_door_frame', color: '#8a7360', roughness: 0.6, metalness: 0 }),
     liftDoor: std({ name: 'in_lift_door', color: '#a9adb1', roughness: 0.32, metalness: 0.85 }),
-    stair: tiled(std({ polygonOffset: false, name: 'in_stair', color: '#cdc7bc', roughness: 0.8, metalness: 0 }), 0.3),
-    rail: std({ polygonOffset: false, name: 'in_rail', color: '#3b3f44', roughness: 0.35, metalness: 0.7 }),
+    // stairs: stone treads and landings (tile grid on faces pointing up only), plaster soffits, stone risers/stringers
+    stair: tiled(std({ polygonOffset: false, name: 'in_stair', color: '#cdc7bc', roughness: 0.8, metalness: 0 }), 0.3, '#ebe6dd'),
+    rail: std({ polygonOffset: false, name: 'in_rail', color: '#8d9399', roughness: 0.38, metalness: 0.75 }),
   };
   return MATS;
 }
 
 /**
  * Floor tiles without a texture: grout lines every `size` metres in world XZ (so tiles line up across merged boxes
- * and instanced levels), with a slight per-tile shade so the floor reads as stone tiles. Horizontal faces only.
+ * and instanced levels), with a slight per-tile shade so the floor reads as stone tiles. Faces pointing up only
+ * (normal.y > 0.9); with `under` set, faces pointing down (soffits, slab undersides) take that plain plaster colour.
+ * Instances and towers only translate / turn about Y, so the object-space normal.y is the world one.
  */
-function tiled(mat, size) {
+function tiled(mat, size, under = null) {
+  const uc = new THREE.Color(under || '#ffffff');
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTile = { value: size };
+    sh.uniforms.uUnder = { value: uc };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vTileW;\nvarying float vTileUp;')
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -36,9 +41,9 @@ function tiled(mat, size) {
         _tw = instanceMatrix * _tw;
       #endif
       vTileW = (modelMatrix * _tw).xyz;
-      vTileUp = abs(normal.y);`);
+      vTileUp = normal.y;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTileW;\nvarying float vTileUp;\nuniform float uTile;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTileW;\nvarying float vTileUp;\nuniform float uTile;\nuniform vec3 uUnder;')
       .replace('#include <color_fragment>', `#include <color_fragment>
       if (vTileUp > 0.9) {
         vec2 tq = vTileW.xz / uTile;
@@ -47,8 +52,9 @@ function tiled(mat, size) {
         vec2 id = floor(tq);
         float shade = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
         diffuseColor.rgb *= (0.95 + 0.07 * shade) * (1.0 - 0.28 * grout);
-      }`);
+      }${under ? `
+      else if (vTileUp < -0.3) diffuseColor.rgb = uUnder;` : ''}`);
   };
-  mat.customProgramCacheKey = () => `tile${size}`;
+  mat.customProgramCacheKey = () => `tile${size}|${under || ''}`;
   return mat;
 }
