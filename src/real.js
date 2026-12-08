@@ -44,8 +44,15 @@ function nextFrame() {
   return new Promise((r) => requestAnimationFrame(() => r()));
 }
 
+// The flat planting patches on the Connect (floor 20) decks lie at the deck level, coplanar with the GLB deck and the
+// walk-mode floor finish (+2 cm): lift them CONNECT_PLANT_LIFT so they read as a bed on the floor instead of z-fighting.
+const CONNECT_Y = [73.9, 74.4];
+const CONNECT_PLANT_LIFT = 0.035;
+const _bb = new THREE.Box3();
+
 function dress(root, lib) {
   const doomed = new Set();
+  root.updateMatrixWorld(true);
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     const swap = (mat) => {
@@ -62,6 +69,11 @@ function dress(root, lib) {
     const matName = (Array.isArray(obj.material) ? obj.material[0] : obj.material)?.name || '';
     const proxy = (obj.name || '').startsWith('inst|') || (obj.name || '').startsWith('vegetation');
     if ((obj.name || '').startsWith('vegetation')) obj.visible = false;
+    if (matName === 'planter_green' && !proxy && obj.geometry) {
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      _bb.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+      if (_bb.min.y > CONNECT_Y[0] && _bb.max.y < CONNECT_Y[1]) { obj.position.y += CONNECT_PLANT_LIFT; obj.updateMatrix(); }
+    }
     obj.castShadow = !proxy && !NO_CAST.has(matName);
     obj.receiveShadow = matName !== 'balcony_glass_rail';
   });
