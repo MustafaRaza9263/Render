@@ -45,7 +45,7 @@ async function gunzip(buf) {
 
 const GZIP_REL = /\.(glb|hdr)$/i;
 function wantGzip(rel) {
-  return import.meta.env.PROD && typeof DecompressionStream === 'function' && (GZIP_REL.test(rel) || rel.endsWith('vegetation_instances.json'));
+  return import.meta.env.PROD && typeof DecompressionStream === 'function' && (GZIP_REL.test(rel) || rel.endsWith('vegetation_instances.json') || rel.startsWith('models/seven/interior/'));
 }
 
 async function read(rel) {

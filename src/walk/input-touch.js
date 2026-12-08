@@ -1,5 +1,6 @@
 // Touch controls for walk mode on coarse-pointer devices.
 // Left half (lower 60%): floating joystick. Anywhere else on the canvas: drag to look.
+// Right side: run (toggle), jump (tap) and crouch (toggle) buttons.
 // Each zone follows one pointer id, so moving and looking work at the same time.
 
 const STICK_R = 48;      // px, knob travel
@@ -13,7 +14,7 @@ export function buzz(ms) {
 }
 
 export function attachTouch(walk) {
-  const { stickZone, stick, knob, lookZone, sprint } = walk.hud;
+  const { stickZone, stick, knob, lookZone, sprint, jump, crouch } = walk.hud;
   let stickId = null;
   let lookId = null;
   let origin = null;
@@ -85,6 +86,17 @@ export function attachTouch(walk) {
     buzz(12);
     walk.host.requestRender();
   };
+  const onJump = (e) => {
+    e.preventDefault();
+    walk.jumpReq = true;
+    buzz(10);
+    walk.host.requestRender();
+  };
+  const onCrouch = () => {
+    walk.crouchToggle = !walk.crouchToggle;
+    buzz(12);
+    walk.host.requestRender();
+  };
   walk.onBump = () => {
     const now = performance.now();
     if (now - lastBump > BUMP_GAP_MS) { lastBump = now; buzz(15); }
@@ -99,6 +111,8 @@ export function attachTouch(walk) {
   lookZone.addEventListener('pointerup', onLookUp);
   lookZone.addEventListener('pointercancel', onLookUp);
   sprint.addEventListener('click', onSprint);
+  jump.addEventListener('pointerdown', onJump);
+  crouch.addEventListener('click', onCrouch);
 
   return function detach() {
     resetStick();
@@ -114,5 +128,8 @@ export function attachTouch(walk) {
     lookZone.removeEventListener('pointerup', onLookUp);
     lookZone.removeEventListener('pointercancel', onLookUp);
     sprint.removeEventListener('click', onSprint);
+    jump.removeEventListener('pointerdown', onJump);
+    crouch.removeEventListener('click', onCrouch);
+    walk.crouchToggle = false;
   };
 }

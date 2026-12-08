@@ -27,7 +27,7 @@ function assetPipeline() {
       if (!publicDir || !existsSync(publicDir)) return;
       for (const file of walk(publicDir)) {
         const rel = relative(publicDir, file).split(sep).join('/');
-        if (!/\.(glb|hdr|json|webp)$/i.test(rel)) continue;
+        if (!/\.(glb|hdr|json|webp|bin)$/i.test(rel)) continue;
         const buf = readFileSync(file);
         hashed.set(rel, createHash('sha256').update(buf).digest('hex').slice(0, 12));
       }
@@ -42,7 +42,7 @@ function assetPipeline() {
     closeBundle() {
       const dist = join(root, outDir);
       for (const rel of hashed.keys()) {
-        const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json';
+        const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json' || rel.startsWith('models/seven/interior/');
         if (!gzipIt) continue;
         const file = join(dist, rel);
         if (!existsSync(file)) continue;

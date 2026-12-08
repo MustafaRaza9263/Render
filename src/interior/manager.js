@@ -1,0 +1,353 @@
+import * as THREE from 'three';
+import { fetchJson } from '../net.js';
+import { CUT } from '../materials.js';
+import { TOWER_HULLS } from '../data/walk_data.js';
+import { TowerInterior, webToLocal } from './tower.js';
+import { PASSAGE, APRON, entryLegs, apronRect, cmRect } from './raster.js';
+import { cellVal, passageInfo, passageS, standAt, stairLevel } from './collide.js';
+import { doorCutMatrices } from '../walk/podium.js';
+
+// Lazy loading, residency and drawing of tower interiors for Walk mode.
+// A tower loads when the walker comes within LOAD_DIST of its plan hull, builds on idle time,
+// and at most MAX_RESIDENT stay in memory. The JSON stays in net.js's request cache, so a
+// tower that was dropped rebuilds without a download.
+
+export const LOAD_DIST = 40;
+const DROP_DIST = 60;
+const MAX_RESIDENT = 2;
+const CUT_DIST = 25;
+const CHECK_S = 0.25;
+const DATA_V = 1;
+const RAIL = 0.35;      // bridge deck: keep this far from the glass rails along both long sides (m)
+const DECK_IN = 1.3;    // bridge deck rect reaches this far into the towers' Connect slabs (hand-over overlap)
+const PASS_PROBE = 0.2; // street walkers keep their centre this far out of an entrance passage
+const AXIS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+export const TOWER_IDS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+function idle() {
+  return new Promise((resolve) => {
+    const ric = window.requestIdleCallback;
+    if (typeof ric === 'function') ric(() => resolve(), { timeout: 200 });
+    else setTimeout(resolve, 16);
+  });
+}
+
+/** Distance in XZ from (x, z) to a closed polygon [[x, z], ...]; 0 inside. */
+export function hullDistance(pts, x, z) {
+  let inside = false;
+  let best = Infinity;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, az] = pts[j];
+    const [bx, bz] = pts[i];
+    if ((bz > z) !== (az > z) && x < ((ax - bx) * (z - bz)) / (az - bz) + bx) inside = !inside;
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(x - (ax + t * dx), z - (az + t * dz)));
+  }
+  return inside ? 0 : best;
+}
+
+export class InteriorManager {
+  constructor(host) {
+    this.host = host;
+    this.root = new THREE.Group();
+    this.root.name = 'Interiors';
+    host.scene.add(this.root);
+    this.towers = new Map();  // id -> { ti: TowerInterior | null, promise, dist }
+    this.dist = Object.fromEntries(TOWER_IDS.map((id) => [id, Infinity]));
+    this.since = CHECK_S;
+    this.cutId = null;
+    this.in = null;   // TowerInterior the walker is inside (ground lobby, street passage or an upper level), or null on the street
+    this.stairK = -1; // lower level index of the flight the walker is on, -1 off the stairs
+    this.stairs = false;
+    this.bridge = null; // Connect-floor bridge deck the walker is on, or null
+    this.decks = [];
+    this.doorCuts = doorCutMatrices();
+    // Entrance passages of every tower, so a street walker cannot walk into one before that tower has been built.
+    this.gates = [];
+    for (const id of TOWER_IDS) {
+      fetchJson(`models/seven/interior/${id}.json`, { priority: 3 })
+        .then((d) => {
+          const legs = entryLegs(d);
+          if (!legs.length) return;
+          const rects = legs.map((l) => cmRect(l.rect)).concat([apronRect(legs[legs.length - 1])]);
+          this.gates.push({ id, frame: d.frame, rects: rects.map((r) => [r[0] - PASS_PROBE, r[1] - PASS_PROBE, r[2] + PASS_PROBE, r[3] + PASS_PROBE]) });
+        })
+        .catch(() => {});
+    }
+    fetchJson('models/seven/interior/bridges.json', { priority: 2 })
+      .then((b) => { this.decks = b.decks.map(prepDeck); })
+      .catch((err) => console.warn('bridges', err));
+  }
+
+  /** Start (or join) loading and building one tower. Resolves to its TowerInterior. */
+  ensure(id, priority = 2) {
+    let rec = this.towers.get(id);
+    if (rec) return rec.promise;
+    rec = { ti: null, promise: null };
+    rec.promise = fetchJson(`models/seven/interior/${id}.json`, { priority })
+      .then(async (data) => {
+        if (data.v !== DATA_V) throw new Error(`interior ${id}: data v${data.v}, expected v${DATA_V}`);
+        const ti = new TowerInterior(data);
+        this.root.add(ti.group);
+        await ti.build(idle);
+        if (this.towers.get(id) !== rec) { ti.dispose(); return null; }
+        rec.ti = ti;
+        this.evict();
+        this.host.requestRender();
+        return ti;
+      })
+      .catch((err) => {
+        console.warn('interior', id, err);
+        if (this.towers.get(id) === rec) this.towers.delete(id);
+        return null;
+      });
+    this.towers.set(id, rec);
+    return rec.promise;
+  }
+
+  /** Keep at most MAX_RESIDENT built towers: drop the farthest ones beyond DROP_DIST first, then the farthest. */
+  evict() {
+    const built = [...this.towers.entries()].filter(([, r]) => r.ti);
+    if (built.length <= MAX_RESIDENT) return;
+    built.sort((a, b) => this.dist[b[0]] - this.dist[a[0]]);
+    for (const [id, rec] of built) {
+      if ([...this.towers.values()].filter((r) => r.ti).length <= MAX_RESIDENT) break;
+      if (id === this.cutId || rec.ti === this.in || (this.bridge && this.bridge.link.includes(id))) continue;
+      rec.ti.dispose();
+      this.towers.delete(id);
+    }
+  }
+
+  tower(id) { const r = this.towers.get(id); return r ? r.ti : null; }
+
+  /** Nearest built tower and its hull distance. */
+  nearest() {
+    let best = null, d = Infinity;
+    for (const [id, r] of this.towers) if (r.ti && this.dist[id] < d) { d = this.dist[id]; best = r.ti; }
+    return best ? { ti: best, d } : null;
+  }
+
+  /** Called every walk frame. Returns true when something visible changed. */
+  update(pos, dt) {
+    let changed = false;
+    this.since += dt;
+    if (this.since >= CHECK_S) {
+      this.since = 0;
+      for (const id of TOWER_IDS) this.dist[id] = hullDistance(TOWER_HULLS[id].pts, pos.x, pos.z);
+      // Only the MAX_RESIDENT nearest towers in range: on the podium 4-6 towers are within LOAD_DIST, and ensuring all
+      // of them made evict() dispose a freshly built tower and rebuild it every CHECK_S (frame hitches, gate walls).
+      const near = TOWER_IDS.filter((id) => this.dist[id] < LOAD_DIST).sort((a, b) => this.dist[a] - this.dist[b]);
+      for (const id of near.slice(0, MAX_RESIDENT)) this.ensure(id);
+      if (this.bridge) for (const id of this.bridge.link) this.ensure(id, 0);
+      for (const [id, r] of this.towers) if (r.ti && this.dist[id] > DROP_DIST && id !== this.cutId && r.ti !== this.in && !(this.bridge && this.bridge.link.includes(id))) {
+        r.ti.dispose();
+        this.towers.delete(id);
+        changed = true;
+      }
+      changed = this.updateCut() || changed;
+    }
+    for (const r of this.towers.values()) if (r.ti && r.ti.showAround(pos.h)) changed = true;
+    return changed;
+  }
+
+  /**
+   * Discard GLB fragments inside the active tower's stair shafts, ground lobby, entrance passage and bridge doorways,
+   * plus the podium street doors (always, while walking).
+   */
+  updateCut(force = false) {
+    const n = this.in ? { ti: this.in, d: 0 } : this.nearest();
+    const id = n && n.d < CUT_DIST ? n.ti.id : null;
+    if (id === this.cutId && !force) return false;
+    this.cutId = id;
+    const M = CUT.uCutM.value;
+    let k = id ? n.ti.cutMatrices(M, CUT.MAX - this.doorCuts.length, this.decks) : 0;
+    for (const m of this.doorCuts) M[k++].copy(m);
+    CUT.uCutN.value = k;
+    return true;
+  }
+
+  /**
+   * Walker collision. Moves pos {x, z, h} by (dx, dz) with wall sliding and returns true when any part was blocked.
+   * On the street it defers to `ground`; the only way in or out of a tower is the outer end of its street passage.
+   */
+  move(pos, dx, dz, ground) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));
+    const sx = dx / steps, sz = dz / steps;
+    let blocked = false;
+    for (let i = 0; i < steps; i++) {
+      if (this.step(pos, pos.x + sx, pos.z + sz, ground)) continue;
+      blocked = true;
+      if (this.step(pos, pos.x + sx, pos.z, ground)) continue;
+      if (this.step(pos, pos.x, pos.z + sz, ground)) continue;
+      break;
+    }
+    if (this.in) {
+      const q = webToLocal(this.in.data.frame, pos.x, pos.z);
+      this.stairK = stairLevel(this.in, q.u, q.v, pos.h);
+    } else this.stairK = -1;
+    this.stairs = this.stairK >= 0;
+    return blocked;
+  }
+
+  /** Try one small move to (nx, nz). Mutates pos and returns true when it was accepted. */
+  step(pos, nx, nz, ground) {
+    if (this.bridge) return this.stepBridge(pos, nx, nz);
+    const cur = this.in;
+    if (cur) {
+      const q = webToLocal(cur.data.frame, nx, nz);
+      const k = cur.levelIndexAt(pos.h);
+      const h = standAt(cur, k, q.u, q.v, pos.h);
+      if (h === h) { pos.x = nx; pos.z = nz; pos.h = h; return true; }
+      // out through the outer end of the street passage onto the street (from the apron, or the last 0.6 m of the passage)
+      const info = k === 0 ? passageInfo(cur.data) : null;
+      if (info) {
+        const p = webToLocal(cur.data.frame, pos.x, pos.z);
+        const onApron = cellVal(cur.plans.gnd.grid, p.u, p.v) === APRON;
+        if (passageS(info, q.u, q.v) < 0 && (onApron || passageS(info, p.u, p.v) <= 0.6)) {
+          const sh = ground.standAt(nx, nz, pos.h, pos.x, pos.z);
+          if (sh === sh) { this.in = null; pos.x = nx; pos.z = nz; pos.h = sh; return true; }
+        }
+      }
+      // out of the Connect floor onto a bridge deck
+      if (cur.data.levels[k].n === 20) {
+        for (const dk of this.decks) {
+          if (!dk.link.includes(cur.id) || !onDeck(dk, nx, nz)) continue;
+          this.bridge = dk; this.in = null;
+          pos.x = nx; pos.z = nz; pos.h = dk.y;
+          return true;
+        }
+      }
+      return false;
+    }
+    if (pos.h < 3) {
+      for (const gt of this.gates) {
+        if (this.tower(gt.id)) continue;
+        const q = webToLocal(gt.frame, nx, nz);
+        if (gt.rects.some((r) => q.u > r[0] && q.u < r[2] && q.v > r[1] && q.v < r[3])) return false;
+      }
+    }
+    for (const r of this.towers.values()) {
+      const ti = r.ti;
+      const info = ti ? passageInfo(ti.data) : null;
+      if (!info || pos.h > 3) continue;
+      const q = webToLocal(ti.data.frame, nx, nz);
+      const g = ti.plans.gnd.grid;
+      const c = cellVal(g, q.u, q.v);
+      if (c === PASSAGE) return false;   // never into the passage sideways from the street
+      if (c !== APRON) {
+        // keep the body out of the passage walls too
+        for (const [du, dv] of AXIS) {
+          if (cellVal(g, q.u + du * PASS_PROBE, q.v + dv * PASS_PROBE) === PASSAGE) return false;
+        }
+        continue;
+      }
+      const h = standAt(ti, 0, q.u, q.v, pos.h);   // NaN until the body fits inside the apron; the street move below applies until then
+      if (h === h) { this.in = ti; pos.x = nx; pos.z = nz; pos.h = h; return true; }
+    }
+    const h = ground.standAt(nx, nz, pos.h, pos.x, pos.z);
+    if (h === h) { pos.x = nx; pos.z = nz; pos.h = h; return true; }
+    return false;
+  }
+
+  /** True when the walker's current spot is standable for whichever system holds it. */
+  valid(pos, ground) {
+    if (this.bridge) return onDeck(this.bridge, pos.x, pos.z);
+    const ti = this.in;
+    if (ti) {
+      const q = webToLocal(ti.data.frame, pos.x, pos.z);
+      const h = standAt(ti, ti.levelIndexAt(pos.h), q.u, q.v, pos.h);
+      return h === h;
+    }
+    const h = ground.standAt(pos.x, pos.z, pos.h, pos.x, pos.z);
+    return h === h;
+  }
+
+  /** Nearest standable spot within 1.5 m at the walker's height (spiral, 0.1 m steps): { x, z, h } or null. */
+  rescue(pos, ground) {
+    for (let r = 0.1; r <= 1.5; r += 0.1) {
+      const n = Math.max(8, Math.round(r * 40));
+      for (let i = 0; i < n; i++) {
+        const t = (i / n) * Math.PI * 2;
+        const p = { x: pos.x + r * Math.cos(t), z: pos.z + r * Math.sin(t), h: pos.h };
+        if (this.valid(p, ground)) {
+          if (this.in) {
+            const q = webToLocal(this.in.data.frame, p.x, p.z);
+            p.h = standAt(this.in, this.in.levelIndexAt(pos.h), q.u, q.v, pos.h);
+          } else if (!this.bridge) p.h = ground.standAt(p.x, p.z, pos.h, p.x, p.z);
+          return p;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** One small move on a bridge deck: rails along the long sides, a tower's Connect floor at each end. */
+  stepBridge(pos, nx, nz) {
+    const dk = this.bridge;
+    const { s } = deckCoord(dk, nx, nz);
+    for (let end = 0; end < 2; end++) {
+      if (end === 0 ? s > DECK_IN : s < dk.L - DECK_IN) continue;
+      const ti = this.tower(dk.link[end]);
+      if (!ti) continue;
+      const k = ti.levelIndexAt(dk.y);
+      const q = webToLocal(ti.data.frame, nx, nz);
+      const h = standAt(ti, k, q.u, q.v, pos.h);
+      if (h === h) { this.bridge = null; this.in = ti; pos.x = nx; pos.z = nz; pos.h = h; return true; }
+    }
+    if (!onDeck(dk, nx, nz)) return false;
+    pos.x = nx; pos.z = nz; pos.h = dk.y;
+    return true;
+  }
+
+  /** HUD text for the walker's level, '' on the street. */
+  label(pos, ground) {
+    if (this.bridge) {
+      const [a, b] = this.bridge.link;
+      return `Sky bridge · ${TOWER_HULLS[a].name} – ${TOWER_HULLS[b].name}`;
+    }
+    const ti = this.in;
+    if (!ti) return ground ? podiumLabel(pos, ground) : '';
+    const L = ti.data.levels;
+    if (this.stairK >= 0 && this.stairK + 1 < L.length) {
+      const nm = (n) => (n === 'R' ? 'Roof' : String(n));
+      return `Stairs · ${nm(L[this.stairK].n)}–${nm(L[this.stairK + 1].n)} · ${ti.name}`;
+    }
+    const n = L[ti.levelIndexAt(pos.h)].n;
+    const f = n === 'G' ? 'Ground' : n === 'R' ? 'Roof' : n === 20 ? 'Floor 20 · Connect' : `Floor ${n}`;
+    return `${f} · ${ti.name}`;
+  }
+
+  setVisible(on) {
+    this.root.visible = on;
+    if (!on) { CUT.uCutN.value = 0; this.cutId = null; this.in = null; this.bridge = null; this.stairK = -1; this.stairs = false; }
+    else this.updateCut(true);
+    this.host.requestRender();
+  }
+}
+
+/** Bridge deck with its axis: s along a -> b (0..L), c across (+-w/2). */
+function prepDeck(d) {
+  const dx = d.b[0] - d.a[0], dz = d.b[1] - d.a[1];
+  const L = Math.hypot(dx, dz);
+  return { ...d, L, tx: dx / L, tz: dz / L };
+}
+function deckCoord(dk, x, z) {
+  const px = x - dk.a[0], pz = z - dk.a[1];
+  return { s: px * dk.tx + pz * dk.tz, c: -px * dk.tz + pz * dk.tx };
+}
+function onDeck(dk, x, z) {
+  const { s, c } = deckCoord(dk, x, z);
+  return s >= -DECK_IN && s <= dk.L + DECK_IN && Math.abs(c) <= dk.w / 2 - RAIL;
+}
+
+/** 'Podium · Ground hall', 'Podium · Parking P3', 'Podium · Garden court' or '' on the open street. */
+function podiumLabel(pos, ground) {
+  const pod = ground.podium;
+  if (!pod || ground.podiumCell(pos.x, pos.z) < 0) return '';
+  const { covered } = ground.surface(pos.x, pos.z, pos.h);
+  if (pos.h < 2.5) return covered ? 'Podium · Ground hall' : '';
+  if (pos.h > 29) return 'Podium · Garden court';
+  const p = Math.max(1, Math.min(5, Math.round((pos.h - 8) / 4.9) + 1));
+  return `Podium · Parking P${p}${covered ? '' : ' (open deck)'}`;
+}

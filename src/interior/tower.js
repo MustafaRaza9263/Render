@@ -1,0 +1,184 @@
+import * as THREE from 'three';
+import { rasterPlan, cmRect } from './raster.js';
+import { buildPlan } from './build.js';
+import { interiorMaterials } from './mats.js';
+import { buildStairs } from './stairs.js';
+
+// One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
+// InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
+
+const PLANS = ['gnd', 'typ', 'conn'];
+const MAT_KEYS = ['wall', 'col', 'liftDoor', 'floor', 'ceil'];
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _bq = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+export function localToWeb(fr, u, v) {
+  const a = THREE.MathUtils.degToRad(fr.a);
+  const c = Math.cos(a), s = Math.sin(a);
+  return { x: fr.cx + u * c - v * s, z: fr.cz + u * s + v * c };
+}
+
+export function webToLocal(fr, x, z) {
+  const a = THREE.MathUtils.degToRad(fr.a);
+  const c = Math.cos(a), s = Math.sin(a);
+  const dx = x - fr.cx, dz = z - fr.cz;
+  return { u: dx * c + dz * s, v: -dx * s + dz * c };
+}
+
+export class TowerInterior {
+  constructor(data) {
+    this.data = data;
+    this.id = data.id;
+    this.name = data.name;
+    this.group = new THREE.Group();
+    this.group.name = `interior_${data.id}`;
+    this.group.position.set(data.frame.cx, 0, data.frame.cz);
+    this.group.rotation.y = -THREE.MathUtils.degToRad(data.frame.a);
+    this.plans = {};   // kind -> { grid, levels: [level index], meshes: [InstancedMesh] }
+    this.stairs = [];  // [{ bases: [pair base y], meshes: [InstancedMesh] }] one per stair riser layout
+    this.extra = [];   // stair meshes drawn once (bottom slabs, podium shaft walls, roof head rooms)
+    this.shown = -2;
+    this.ready = false;
+  }
+
+  /** Build plan by plan, awaiting `yieldFn()` between plans so the frame loop keeps running. */
+  async build(yieldFn) {
+    const mats = interiorMaterials();
+    const L = this.data.levels;
+    for (const kind of PLANS) {
+      if (!this.data.plans[kind]) continue;
+      const levels = [];
+      L.forEach((l, i) => { if (l.plan === kind) levels.push(i); });
+      if (!levels.length) continue;
+      const grid = rasterPlan(this.data, kind);
+      await yieldFn();
+      const geos = buildPlan(this.data, kind, grid);
+      const meshes = [];
+      for (const key of MAT_KEYS) {
+        const g = geos[key];
+        if (!g) continue;
+        const mesh = new THREE.InstancedMesh(g, mats[key], levels.length);
+        mesh.name = `${this.id}_${kind}_${key}`;
+        mesh.count = 0;
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+        meshes.push(mesh);
+      }
+      this.plans[kind] = { grid, levels, meshes };
+      await yieldFn();
+    }
+    const sb = buildStairs(this.data);
+    for (const v of sb.variants) {
+      const meshes = [];
+      for (const key of ['stair', 'rail']) {
+        if (!v[key]) continue;
+        const mesh = new THREE.InstancedMesh(v[key], mats[key], v.bases.length);
+        mesh.name = `${this.id}_stairs_${key}`;
+        mesh.count = 0;
+        mesh.frustumCulled = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+        meshes.push(mesh);
+      }
+      this.stairs.push({ bases: v.bases, meshes });
+    }
+    for (const key of ['stair', 'rail']) {
+      if (!sb.extra[key]) continue;
+      const mesh = new THREE.Mesh(sb.extra[key], mats[key]);
+      mesh.name = `${this.id}_stairs_extra_${key}`;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.extra.push(mesh);
+    }
+    this.ready = true;
+  }
+
+  /** Index of the level the walker stands on (last level whose floor is at or below h + 0.6). */
+  levelIndexAt(h) {
+    const L = this.data.levels;
+    let k = 0;
+    for (let i = 0; i < L.length; i++) if (L[i].y <= h + 0.6) k = i;
+    return k;
+  }
+
+  /** Show the walker's level and the ones directly above and below. Returns true when instances changed. */
+  showAround(h) {
+    if (!this.ready) return false;
+    const k = this.levelIndexAt(h);
+    if (k === this.shown) return false;
+    this.shown = k;
+    const L = this.data.levels;
+    for (const p of Object.values(this.plans)) {
+      let n = 0;
+      for (const li of p.levels) {
+        if (Math.abs(li - k) > 1) continue;
+        _m.makeTranslation(0, L[li].y, 0);
+        for (const mesh of p.meshes) mesh.setMatrixAt(n, _m);
+        n++;
+      }
+      for (const mesh of p.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
+    }
+    // stair flight pairs whose base lies between the level below and the level above
+    const lo = L[Math.max(0, k - 1)].y - 0.01, hi = L[Math.min(L.length - 1, k + 1)].y + 0.01;
+    for (const s of this.stairs) {
+      let n = 0;
+      for (const b of s.bases) {
+        if (b < lo || b > hi) continue;
+        _m.makeTranslation(0, b, 0);
+        for (const mesh of s.meshes) mesh.setMatrixAt(n, _m);
+        n++;
+      }
+      for (const mesh of s.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
+    }
+    return true;
+  }
+
+  /**
+   * Fill `out` (array of Matrix4) with world -> unit-cube matrices for the GLB cut boxes: the data `cuts`, then one
+   * doorway box at each Connect-floor bridge deck end that touches this tower. Returns the count.
+   */
+  cutMatrices(out, max, decks = []) {
+    const fr = this.data.frame;
+    _q.setFromAxisAngle(Y_AXIS, -THREE.MathUtils.degToRad(fr.a));
+    let n = 0;
+    for (const c of this.data.cuts) {
+      if (n >= max) break;
+      const r = cmRect(c.rect);
+      const w = localToWeb(fr, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+      _p.set(w.x, (c.y0 + c.y1) / 2, w.z);
+      _s.set((r[2] - r[0]) / 2, (c.y1 - c.y0) / 2, (r[3] - r[1]) / 2);
+      out[n].compose(_p, _q, _s).invert();
+      n++;
+    }
+    for (const dk of decks) {
+      const end = dk.link.indexOf(this.id);
+      if (end < 0 || n >= max) continue;
+      // 1.6 m deep doorway box centred on the deck end, deck width less the rails, floor + 0.05 .. 2.6 m
+      const [x, z] = end === 0 ? dk.a : dk.b;
+      _p.set(x, dk.y + 1.325, z);
+      _bq.setFromAxisAngle(Y_AXIS, -Math.atan2(dk.tz, dk.tx));
+      _s.set(0.8, 1.275, dk.w / 2 - 0.4);
+      out[n].compose(_p, _bq, _s).invert();
+      n++;
+    }
+    return n;
+  }
+
+  dispose() {
+    for (const p of Object.values(this.plans)) for (const mesh of p.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+    this.plans = {};
+    for (const s of this.stairs) for (const mesh of s.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+    for (const mesh of this.extra) mesh.geometry.dispose();
+    this.stairs = [];
+    this.extra = [];
+    this.group.removeFromParent();
+    this.ready = false;
+  }
+}
