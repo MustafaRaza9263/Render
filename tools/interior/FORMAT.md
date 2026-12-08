@@ -1,7 +1,17 @@
 # Tower interior data (`public/models/seven/interior/`)
 
 Generated offline by `build_interior.py` from the DWG extraction (sheets "7th to 12th", "20th Connect", "Ground"),
-the GLB slab outlines (structure_spec), `bridges.glb` and `podium.bin` (podium walk layers, `tools/podium/`; build that first). Do not edit by hand. Loaded at runtime through
+the GLB slab outlines (structure_spec), `bridges.glb`, `glb_solids.json` and `podium.bin` (podium walk layers, `tools/podium/`; build that first). Do not edit by hand.
+
+### Regenerating
+1. `node tools/interior/glb_solids.mjs` (only when the tower GLBs or the level heights change) writes `tools/interior/glb_solids.json`.
+2. `python3 tools/interior/build_interior.py <repo> <repo>/public/models/seven/interior` (needs `/workspace/cad`, `/workspace/seven` and `bridges_tris.json` next to the script).
+3. `node tools/podium/build_podium.mjs` (clears the tower cut boxes out of the podium layers), then step 2 again so the entrance passages see the new podium. A second round changes nothing.
+
+The DWG plans are shifted per tower by `CAD_FIT` in `build_interior.py` (a rigid fit of the plan walls to GLB LOD0 sections at
+floors 14 and 26, checked on 8, 32 and 20; 0–0.23 m) so the generated walls sit on the GLB ones. The stair cut boxes `main` / `emg`
+are clipped to stay `CUT_INSET` 0.3 m inside the floor outline (slab outline + `open` rects), so the facade, balconies and their
+rails are never discarded. Loaded at runtime through
 `net.js` `fetchJson` (gzip + `?v=<hash>`, immutable cache).
 
 ## `Tn.json` (one per tower, v = 1)
@@ -18,11 +28,16 @@ All plan coordinates are **integer centimetres** in the tower's local frame (u, 
 | `slab` | flat `[u0, v0, u1, v1, ...]` GLB slab outline of the residential floors (balconies included) |
 | `open` | rects `[u0, v0, u1, v1]` forced open before walls are drawn (the GLB outline has GLB stair-well notches) |
 | `plans.typ / conn / gnd` | `walls`: closed polygons (flat lists); `lines`: open wall lines `[ua, va, ub, vb]` (drawn as 0.12 m strips); `cols`: column rects; `lifts`: `[u0, v0, u1, v1, face]` with door face 0 −u, 1 +u, 2 −v, 3 +v; `doors`: door openings `[ua, va, ub, vb]` (one line per opening; doors arrive in the next PR, this PR draws lintels); `wins`: window spans `[ua, va, ub, vb]`; `rooms`: `[name, u, v]` label points |
+| `plans.typ / conn .glb` | `{solid, rail}` rects (cm, on the 0.1 m lattice) where the exterior GLB stands: `solid` = GLB geometry crossed at 0.5, 1.2 and 1.9 m above every sampled level of the plan (walls, facade panels, glazing, columns), `rail` = at 0.5 m only (balcony rails, parapets). Copied from `glb_solids.json`. Runtime: within 1 m of the floor outline they block the walker (DWG doorways stay open); DWG walls, lines, windows, lintels and columns whose footprint is ≥ 70 % inside them (grown by 0.1 m) are not drawn, because the GLB already draws them |
 | `lobby` | ground lobby rect (lifts + main stair shaft, padded 1.5 m). The ground plan only covers this rect |
 | `entry` | street passage `{rect, ax, dir, len, hs, legs?}` from the lobby edge to the nearest street-level ground, where the podium ground hall (`podium.bin` layers at ~1.22 m) counts as street; the 0.5 m apron and 1.25 m beyond it must be solid ground. Since the final stage every tower's passage is 1.25–1.5 m long and opens into the hall: `rect` in cm runs along `ax` (0 = u, 1 = v) in direction `dir` away from the lobby; `hs` = street height (m) at the outer end. Cove (T6) has no street within 20 m, so its entry is a two-leg arcade: `legs` = `[{rect, ax, dir}, ...]` ordered from the lobby outward (`rect`/`ax`/`dir` repeat leg 1; the last leg is the outer end), `arcade: true`, `len` ≈ 69 m, one cut box per leg (`entry`, `entry2`). Runtime (stage 2) adds a 0.5 m walkable APRON strip beyond the outer end and builds the entrance steps from `hs` |
 | `spawn` | `[u, v]` corridor point by the lifts on residential floors (test entry `?walkat=`) |
 | `stairs` | 2 dog-leg stairs: `{id: 'main'|'emg', box, ax, enter, dA, dB, up, from, to}`. `box` = tread zone rect (cm). `ax` = travel axis (0 = u, 1 = v). `enter` = −1/+1: end of the travel axis with the floor landing (depth `dA` cm); the mid landing (depth `dB`) is at the other end. `up` = lane (0 = lower cross-axis half) that climbs from the floor landing. `from` = `'G'` or 6, `to` = `'R'` |
-| `cuts` | up to 4 boxes `{id, rect, y0, y1}` where the exterior GLB is discarded while the walker is in this tower (stair shafts, ground lobby, entrance passage) |
+| `cuts` | up to 4 boxes `{id, rect, y0, y1}` where the exterior GLB is discarded while the walker is in this tower (stair shafts, ground lobby, entrance passage). The stair boxes are clipped 0.3 m inside the floor outline |
+
+Runtime finishes (`src/interior/build.js`): the GLB slab top is at the level `y` and its soffit at the next level `y − consts.slab`
+(±3 mm, printed by `glb_solids.mjs`). Generated floors sit 2 cm above the slab top, ceilings 3 cm below the soffit. Every DWG door
+gets a frame (5 cm jambs and head, 0.2 m deep) under its lintel.
 
 Shaft rect = `box` extended by `dA` at the `enter` end and `dB` at the other end along `ax`.
 

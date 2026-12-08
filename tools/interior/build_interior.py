@@ -9,6 +9,7 @@ Inputs (on the box, not in the repo):
   repo public/models/seven/interior/podium.bin  (podium walk layers from tools/podium/build_podium.mjs; the podium
                                           ground hall counts as street for the entrance passage, so run that tool first)
   bridges_tris.json                       (decoded bridges.glb triangles, web frame)
+  repo tools/interior/glb_solids.json     (GLB vertical solids per plan, from tools/interior/glb_solids.mjs)
 Outputs: public/models/seven/interior/T1..T7.json and bridges.json (integer centimetres).
 """
 import json, math, re, base64, sys, os
@@ -41,8 +42,57 @@ def cm(x): return int(round(x * 100))
 transform = json.load(open(f'{REPO}/public/models/seven/transform.json'))['tower_ids']
 spec = {t['user_label']: t for t in json.load(open('/workspace/seven/structure_spec.json'))['towers']}
 
-def load(t, plan):
-    return json.load(open(f'{CAD}/towers/U-T{t}_{plan}.json'))
+# Per-tower shift (metres, tower-local u, v) that lines the DWG typical / Connect plans up with the GLB. Robust rigid fit of
+# the plan walls to GLB LOD0 sections at floors 14 and 26 (rotation and scale came out at <= 0.1 deg and 0.6 %, so only the
+# shift is applied); checked on floors 8 and 32 and on the Connect floor. The ground plan gets the same shift (the stair and
+# lift core runs straight through every level).
+CAD_FIT = {'T1': (0.0, -0.225), 'T2': (0.05, 0.125), 'T3': (0.025, 0.125), 'T4': (0.025, 0.15),
+           'T5': (-0.1, 0.0), 'T6': (0.05, 0.1), 'T7': (0.15, 0.0)}
+FIT_PLANS = ('typical_07-12', 'floor20_connect', 'ground')
+
+def _shift_plan(d, du, dv):
+    P = lambda p: [p[0] + du, p[1] + dv]
+    B = lambda b: [b[0] + du, b[1] + dv, b[2] + du, b[3] + dv]
+    for w in d['walls']:
+        for k in ('poly', 'line'):
+            if k in w: w[k] = [P(q) for q in w[k]]
+    for k in ('columns', 'lifts', 'stairs'):
+        for e in d.get(k, []): e['bbox'] = B(e['bbox'])
+    for e in d['doors']: e['a'], e['b'] = P(e['a']), P(e['b'])
+    d['windows_segments'] = [[P(q) for q in seg] for seg in d['windows_segments']]
+    for e in d['labels']: e['uv'] = P(e['uv'])
+    d['door_entries_ENT'] = [P(e) for e in d.get('door_entries_ENT', [])]
+    return d
+
+def load(t, plan, fit=None, mirror_u=False):
+    """DWG plan of tower t, shifted by CAD_FIT of tower `fit` (default t). mirror_u: the caller mirrors the plan in u
+    afterwards (extract_plan(mirror_u=True)), so the u shift is applied with the opposite sign."""
+    d = json.load(open(f'{CAD}/towers/U-T{t}_{plan}.json'))
+    if plan in FIT_PLANS:
+        du, dv = CAD_FIT[f'T{fit or t}']
+        _shift_plan(d, -du if mirror_u else du, dv)
+    return d
+
+GLB_SOLIDS = json.load(open(f'{REPO}/tools/interior/glb_solids.json'))['towers']
+CUT_INSET = 0.3   # stair cut boxes stay this far inside the GLB slab outline, so the facade, balconies and rails are never cut
+
+def clip_cut(r, slab, core_open):
+    """Shrink rect r (metres) side by side until it lies inside the floor outline (GLB slab outline plus the re-opened
+    stair-well notches) inset by CUT_INSET."""
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+    inner = unary_union([Polygon(slab).buffer(0)] + [box(*b) for b in core_open]).buffer(-CUT_INSET, join_style=2)
+    r = list(r)
+    for _ in range(200):
+        b = box(*r)
+        if inner.contains(b) or r[2] - r[0] < 1 or r[3] - r[1] < 1: break
+        out = b.difference(inner)
+        # edge strips in r order (u0, v0, u1, v1 side); move the side whose strip has the most area outside
+        strips = [box(r[0], r[1], r[0] + 0.05, r[3]), box(r[0], r[1], r[2], r[1] + 0.05), box(r[2] - 0.05, r[1], r[2], r[3]), box(r[0], r[3] - 0.05, r[2], r[3])]
+        k = max(range(4), key=lambda i: strips[i].intersection(out).area)
+        if strips[k].intersection(out).area < 1e-6: break
+        r[k] += 0.05 if k < 2 else -0.05
+    return r
 
 # ---------- geometry helpers ----------
 def poly_area(p):
@@ -499,7 +549,7 @@ for t in range(1, 8):
     allb = lifts_b + [ms]
     lobby = [min(b[0] for b in allb) - 1.5, min(b[1] for b in allb) - 1.5, max(b[2] for b in allb) + 1.5, max(b[3] for b in allb) + 1.5]
     if t == 4:
-        gnd_d = load(3, 'ground'); gnd = extract_plan(gnd_d, lambda p: in_box(p, lobby, -0.05), mirror_u=True)
+        gnd_d = load(3, 'ground', fit=4, mirror_u=True); gnd = extract_plan(gnd_d, lambda p: in_box(p, lobby, -0.05), mirror_u=True)
         gnd_src = 'U-T3 ground mirrored u->-u (Alpha ground core missing in the DWG; T4 typical = T3 typical mirrored in u)'
     else:
         gnd_d = load(t, 'ground'); gnd = extract_plan(gnd_d, lambda p: in_box(p, lobby, -0.05))
@@ -544,13 +594,15 @@ for t in range(1, 8):
                 st['enter'] = -st['enter']; st['dA'], st['dB'] = st['dB'], st['dA']
     lobby_cm = [cm(x) for x in lobby]
     cuts = [
-        {'id': 'main', 'rect': [cm(x) for x in ms], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
-        {'id': 'emg', 'rect': [cm(x) for x in shaft_rect(stairs[1 - main])], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
+        {'id': 'main', 'rect': [cm(x) for x in clip_cut(ms, slab, core_open)], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
+        {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
         {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
     ]
     if ent_p:
         for li, leg in enumerate(ent_p.get('legs') or [{'rect': ent_p['rect']}]):
             cuts.append({'id': 'entry' if li == 0 else f'entry{li + 1}', 'rect': leg['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
+    for kind, pl in (('typ', typ), ('conn', conn)):
+        pl['glb'] = GLB_SOLIDS[tid][kind]
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
