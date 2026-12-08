@@ -36,11 +36,30 @@ PASS_W = 3.0
 # a "Dn" text on each stair's floor landing, in front of the flight that climbs from it and the one that comes down to it.
 # STAIR_FLIP: stairs whose inferred floor-landing end is the wrong one (T5/T7 main were found in the stage-3 connectivity
 # check; T6 main from the DWG texts). STAIR_UP: stairs whose up flight is in the upper cross-axis lane (up = 1).
-# Not applied: T3 emg. The DWG puts its floor landing at the +u end (foyer reached through the door at u 0.2, v -6.2..-7.1),
-# but GLB core walls (glb solids at v -6.7..-7.0) close that foyer on the typical floors, so the walk keeps the -u end
-# (reachable from the corridor) with up = 0, which is the same dog-leg with the floor and mid landings swapped. PR-3.
-STAIR_FLIP = {'T5': ['main'], 'T6': ['main'], 'T7': ['main']}
-STAIR_UP = {'T1': ['main'], 'T4': ['emg'], 'T6': ['emg']}
+# T3 emg (PR-3): the DWG puts its floor landing at the +u end, reached from the lift lobby; the stair foyer is re-opened
+# (CORE_ACROSS) and the GLB core wall across it is cut (FOYER_CUTS), so it is flipped to that end with up = 1.
+STAIR_FLIP = {'T3': ['emg'], 'T5': ['main'], 'T6': ['main'], 'T7': ['main']}
+STAIR_UP = {'T1': ['main'], 'T3': ['emg'], 'T4': ['emg'], 'T6': ['emg']}
+# PR-3: extra GLB cut boxes (id, tower-local metres rect, y0, y1) where the GLB closes a way the DWG opens.
+# T3 foyer1: the T3 emg floor landing is now the DWG +u end (STAIR_FLIP), reached from the lift lobby through the foyer
+#   at u 0.3..2.55, v -8.0..-6.2; the GLB core wall across it (v -6.7..-7.0) is not drawn there (floors 6 to roof).
+# T2 wing20: on the Connect floor the north-east wing (where the T2-T1 bridge lands) is reached the way the typical
+#   floors reach that flat: past the cargo lift at u 4.6..5.55 (the flat entrance, DWG ENT at u 5.5, v 8.2); the GLB
+#   planter rails there (u 4.9..5.3, v 5.8..9.1) are not drawn on that floor. The rail along the void (u 5.6) stays.
+# T3/T4 wingN, wingS: the Connect -u wing doorways (EXTRA_DOORS) go through the GLB passage walls (v +-0.9..1.5).
+EXTRA_CUTS = {
+    'T2': [('wing20', [4.62, 6.15, 5.55, 9.20], 'conn')],
+    'T3': [('foyer1', [0.30, -8.00, 2.55, -6.20], 'typ'), ('wingN', [-6.58, 0.80, -5.22, 1.30], 'conn'), ('wingS', [-6.58, -1.60, -5.22, -0.80], 'conn')],
+    'T4': [('wingN', [-6.58, 0.80, -5.22, 1.30], 'conn'), ('wingS', [-6.58, -1.60, -5.22, -0.80], 'conn')],
+}
+# PR-3: doorways the DWG does not draw (integer cm door lines in the final tower frame, one per opening, 1.4 m). On the
+# Connect floor of T3 and T4 the -u wing (the open sky deck round the glazed 6'-6" passage) has no opening in the passage
+# glazing; the +u wing is reached past the core. One doorway each side of the passage, just outside the core, as on the
+# other towers' Connect floors.
+EXTRA_DOORS = {
+    'T3': {'conn': [[-660, 99, -520, 99], [-660, -99, -520, -99]]},
+    'T4': {'conn': [[-660, 95, -520, 95], [-660, -103, -520, -103]]},
+}
 CELL = 0.1
 
 def cm(x): return int(round(x * 100))
@@ -192,16 +211,86 @@ def extract_plan(d, keep=None, mirror_u=False):
     return {'walls': walls, 'lines': lines, 'cols': cols, 'lifts': lifts, 'doors': doors, 'wins': wins, 'rooms': rooms}
 
 
-def core_rects(stairs, lifts_b):
+DOOR_T = 0.40     # PR-3: a DWG door line clears walls, wall lines and window spans this deep across it (9" walls are 0.23 m)
+DOOR_END = 0.02   # ... except this much at each end, so the jambs stay
+
+def open_doorways(plan):
+    """PR-3: every DWG door opening is a clear doorway. Wall polygons, open wall lines and window spans that run through
+    a door line (DOOR_T across it, DOOR_END short of each jamb) are cut back, so the drawn walls and the collision raster
+    both leave the opening free. Returns the number of pieces changed."""
+    from shapely.geometry import Polygon, LineString, box
+    from shapely.ops import unary_union
+    from shapely import affinity
+    rs = []
+    for d in plan['doors']:
+        a = (d[0] / 100, d[1] / 100); b = (d[2] / 100, d[3] / 100)
+        L = math.dist(a, b)
+        if L < 0.3: continue
+        ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+        r = box(-(L / 2 - DOOR_END), -DOOR_T / 2, L / 2 - DOOR_END, DOOR_T / 2)
+        rs.append(affinity.translate(affinity.rotate(r, ang, origin=(0, 0)), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+    if not rs: return 0
+    cut = unary_union(rs); n = 0
+    walls = []
+    for w in plan['walls']:
+        P = Polygon([(w[i] / 100, w[i + 1] / 100) for i in range(0, len(w), 2)]).buffer(0)
+        if not P.intersects(cut) or P.intersection(cut).area < 0.002: walls.append(w); continue
+        n += 1
+        rest = P.difference(cut)
+        for g in getattr(rest, 'geoms', [rest]):
+            if g.geom_type != 'Polygon' or g.area < 0.01: continue
+            g = g.simplify(0.005)
+            walls.append(flat(list(g.exterior.coords)[:-1]))
+    plan['walls'] = walls
+    for key, t in (('lines', 0.12), ('wins', 0.2)):
+        out = []
+        for l in plan[key]:
+            S = LineString([(l[0] / 100, l[1] / 100), (l[2] / 100, l[3] / 100)])
+            if not S.intersects(cut) or S.intersection(cut).length < 0.03: out.append(l); continue
+            n += 1
+            rest = S.difference(cut)
+            for g in getattr(rest, 'geoms', [rest]):
+                if g.geom_type == 'LineString' and g.length >= 0.05: out.append(flat(list(g.coords)))
+        plan[key] = out
+    return n
+
+
+CORE_ACROSS = 1.5   # PR-3: stair core rects reach this far across the flights (was 0.15), inside the slab box less 0.3 m
+
+def core_rects(stairs, lifts_b, sbox=None):
     """Rects (metres, as polygons) that are forced open before walls are drawn: each stair tread box
-    padded 1.8 m along travel (landings) and 0.15 m across, and the lift cluster padded 1.6 m."""
+    padded 1.8 m along travel (landings) and CORE_ACROSS across (the stair foyers, which the GLB slab outline notches out
+    where its own stair wells are; kept 0.3 m inside the slab bounding box), and the lift cluster padded 1.6 m."""
     out = []
     for s in stairs:
         b = list(s['bbox']); ax = 0 if s['travel'] == 'along_u' else 1
-        b[ax] -= 1.8; b[2 + ax] += 1.8; b[1 - ax] -= 0.15; b[3 - ax] += 0.15
+        b[ax] -= 1.8; b[2 + ax] += 1.8
+        lo, hi = b[1 - ax] - CORE_ACROSS, b[3 - ax] + CORE_ACROSS
+        if sbox is not None: lo, hi = max(lo, sbox[1 - ax] + 0.3), min(hi, sbox[3 - ax] - 0.3)
+        b[1 - ax] = min(b[1 - ax] - 0.15, lo); b[3 - ax] = max(b[3 - ax] + 0.15, hi)
         out.append(b)
     lb = [min(b[0] for b in lifts_b) - 1.6, min(b[1] for b in lifts_b) - 1.6, max(b[2] for b in lifts_b) + 1.6, max(b[3] for b in lifts_b) + 1.6]
     out.append(lb)
+    return out
+
+NOTCH_CLOSE = 1.5   # PR-3: GLB slab-outline notches narrower than 2x this ...
+NOTCH_NEAR = 1.6    # ... and within this of a stair tread box are floor (the stair foyers in front of the flights)
+
+def stair_notches(slab, stairs):
+    """PR-3: the GLB slab outline has notches where the GLB stair wells are; where they fall in front of a DWG stair (the
+    foyer between the corridor and the flights, e.g. T5/T6/T7 main) they cut the stair off from the corridor. Return the
+    bounding rects (metres) of the parts of the closed-minus-open outline that lie near each stair, so they are re-opened
+    (the DWG walls decide there, like the rest of the core)."""
+    from shapely.geometry import Polygon, box
+    P = Polygon(slab).buffer(0)
+    gap = P.buffer(NOTCH_CLOSE, join_style=2).buffer(-NOTCH_CLOSE, join_style=2).difference(P)
+    out = []
+    for s in stairs:
+        b = s['bbox']
+        near = gap.intersection(box(b[0] - NOTCH_NEAR, b[1] - NOTCH_NEAR, b[2] + NOTCH_NEAR, b[3] + NOTCH_NEAR))
+        for g in getattr(near, 'geoms', [near]):
+            if g.is_empty or g.area < 0.05: continue
+            out.append(list(g.bounds))
     return out
 
 def rect_poly(b): return [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
@@ -493,10 +582,13 @@ for t in range(1, 8):
     keep_slab = lambda p: in_box(p, sbox, 0.6)
     typ = extract_plan(typ_d, keep_slab)
     conn = extract_plan(conn_d, keep_slab)
+    for kind, pl in (('typ', typ), ('conn', conn)):
+        pl['doors'] += [list(x) for x in EXTRA_DOORS.get(tid, {}).get(kind, ())]
+    door_cuts = {'typ': open_doorways(typ), 'conn': open_doorways(conn)}
     # stairs from the typical plan
     lifts_b = [l['bbox'] for l in typ_d['lifts']]
     # The GLB slab outline has the GLB stair-well notches cut out of it; re-open the core so the DWG walls decide.
-    core_open = core_rects(typ_d['stairs'], lifts_b)
+    core_open = core_rects(typ_d['stairs'], lifts_b, sbox) + stair_notches(slab, typ_d['stairs'])
     G, A = raster_plan(typ, slab, core_open)
     lc = np.mean([[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] for b in lifts_b], axis=0)
     ent = typ_d['door_entries_ENT']
@@ -608,6 +700,9 @@ for t in range(1, 8):
         {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open, STAIR_CUT_INSET)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
         {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
     ]
+    for cid, r, span in EXTRA_CUTS.get(tid, ()):
+        y0, y1 = (TYP0 - 0.4, ROOF_Y + 0.2) if span == 'typ' else (CONN_Y - 0.3, UP0 - SLAB - 0.05)
+        cuts.append({'id': cid, 'rect': [cm(x) for x in r], 'y0': round(y0, 3), 'y1': round(y1, 3)})
     if ent_p:
         for li, leg in enumerate(ent_p.get('legs') or [{'rect': ent_p['rect']}]):
             cuts.append({'id': 'entry' if li == 0 else f'entry{li + 1}', 'rect': leg['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
@@ -633,7 +728,7 @@ for t in range(1, 8):
     np.save(f'{GEN}/_gnd_{tid}.npy', np.where(Rg == 1, 2, Ag)); json.dump({'G': Gg}, open(f'{GEN}/_gnd_{tid}.json', 'w'))
     report[tid] = {'bytes': len(s), 'gnd_src': gnd_src, 'stairs': [st['debug'] | {'enter': st['enter'], 'dA': st['dA'], 'dB': st['dB'], 'id': st['id']} for st in stairs],
                    'entry': ent_p,
-        'spawn': spawn, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins'])}
+        'spawn': spawn, 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins'])}
     np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
     np.save(f'{GEN}/_reach_{tid}.npy', R)
 
