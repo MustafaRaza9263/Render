@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadFurniture } from './furniture.js';
 import { rasterPlan, cmRect, SHAFT } from './raster.js';
 import { cellVal, walkable } from './collide.js';
 import { buildPlan } from './build.js';
@@ -48,6 +49,7 @@ export class TowerInterior {
     this.extra = [];   // stair meshes drawn once (bottom slabs, podium shaft walls, roof head rooms)
     this.doors = {};   // kind -> PlanDoors (PR-4 door leaves)
     this.lifts = null; // TowerLifts (PR-5 cars, landing doors, indicators)
+    this.furn = null;  // PR-7 TowerFurniture (furniture.js), T2 only
     this.shown = -2;
     this.ready = false;
   }
@@ -116,6 +118,8 @@ export class TowerInterior {
       this.extra.push(mesh);
     }
     this.ready = true;
+    // PR-7: furniture trial (T2 floors 9-11), loaded after the shell so it never delays the walk-in
+    loadFurniture(this).then((f) => { if (f) { this.furn = f; this.shown = -2; } });
   }
 
   /** Index of the level the walker stands on (last level whose floor is at or below h + 0.6). */
@@ -132,7 +136,8 @@ export class TowerInterior {
     const k = this.levelIndexAt(h);
     const doors = this.writeDoors(k);
     const lifts = this.lifts ? this.lifts.write(k, h) : false;
-    if (k === this.shown) return doors || lifts;
+    const furn = this.furn ? this.furn.show(k) : false;
+    if (k === this.shown) return doors || lifts || furn;
     this.shown = k;
     const L = this.data.levels;
     for (const p of Object.values(this.plans)) {
