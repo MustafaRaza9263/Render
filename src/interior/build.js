@@ -289,7 +289,7 @@ function doorFrame(au, av, bu, bv, out) {
  * Build the merged geometries for one plan. `grid` comes from rasterPlan(data, kind).
  * On typ/conn, DWG pieces that the exterior GLB already draws (footprint COVERED inside the GLB solids, glbMask grown by a
  * cell) are left out, and so are wall lines / window spans that only repeat a DWG wall polygon: no double, coplanar walls.
- * Returns { wall, floor, ceil, col, liftDoor, frame } BufferGeometries (any may be null).
+ * Returns { wall, floor, ceil, col, liftDoor, frame } BufferGeometries (any may be null) and drawnDoors (per door line: frame drawn).
  */
 export function buildPlan(data, kind, grid) {
   const plan = data.plans[kind];
@@ -298,6 +298,7 @@ export function buildPlan(data, kind, grid) {
   const col = [];
   const doors = [];
   const frame = [];
+  const drawnDoors = plan.doors.map(() => false);   // PR-4: door leaves hang only in the frames drawn here
   const cover = coverTester(grid);
   const raw = kind === 'gnd' ? null : glbMask(data, kind, grid);
   const glb = raw ? dilate(raw, 1) : null;
@@ -323,12 +324,13 @@ export function buildPlan(data, kind, grid) {
     if (H > WIN_HEAD + 0.02) wall.push(segBox(p[0], p[1], p[2], p[3], 0.15, WIN_HEAD, H));
   }
   if (H > DOOR_HEAD + 0.05) {
-    for (const d of plan.doors) {
+    plan.doors.forEach((d, di) => {
       const p = cmPts(d);
-      if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) continue;
+      if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) return;
+      drawnDoors[di] = true;
       wall.push(segBox(p[0], p[1], p[2], p[3], 0.16, DOOR_HEAD, H));
       doorFrame(p[0], p[1], p[2], p[3], frame);
-    }
+    });
   }
   const floor = [];
   const ceil = [];
@@ -348,6 +350,7 @@ export function buildPlan(data, kind, grid) {
     col: merge(col),
     liftDoor: merge(doors),
     frame: merge(frame),
+    drawnDoors,
     floor: merge(rects.length ? [quads(rects, FLOOR_FINISH, true), ...floor] : floor),
     ceil: merge(rects.length ? [quads(rects, H - CEIL_GAP, false), ...ceil] : ceil),
   };

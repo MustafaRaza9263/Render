@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { rasterPlan, cmRect } from './raster.js';
+import { rasterPlan, cmRect, SHAFT } from './raster.js';
+import { cellVal, walkable } from './collide.js';
 import { buildPlan } from './build.js';
 import { interiorMaterials } from './mats.js';
 import { buildStairs } from './stairs.js';
+import { PlanDoors } from './doors.js';
 
 // One tower's interior: built once from public/models/seven/interior/Tn.json, drawn with one
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
@@ -41,6 +43,7 @@ export class TowerInterior {
     this.plans = {};   // kind -> { grid, levels: [level index], meshes: [InstancedMesh] }
     this.stairs = [];  // [{ bases: [pair base y], meshes: [InstancedMesh] }] one per stair riser layout
     this.extra = [];   // stair meshes drawn once (bottom slabs, podium shaft walls, roof head rooms)
+    this.doors = {};   // kind -> PlanDoors (PR-4 door leaves)
     this.shown = -2;
     this.ready = false;
   }
@@ -71,6 +74,14 @@ export class TowerInterior {
         meshes.push(mesh);
       }
       this.plans[kind] = { grid, levels, meshes };
+      // a leaf only where both sides have floor (a DWG balcony slider in front of the GLB facade glazing opens onto nothing)
+      const floorAt = (u, v) => { const c = cellVal(grid, u, v); return walkable(c) || c === SHAFT; };
+      const side = (dr, s) => {
+        for (let d = 0.15; d <= 0.6; d += 0.05) if (!floorAt(dr.mid[0] + dr.n[0] * d * s, dr.mid[1] + dr.n[1] * d * s)) return false;
+        return true;
+      };
+      const keep = (dr) => side(dr, 1) && side(dr, -1);
+      this.doors[kind] = new PlanDoors(this.data.plans[kind], geos.drawnDoors, levels, levels.map((li) => L[li].y), this.group, `${this.id}_${kind}`, keep);
       await yieldFn();
     }
     const sb = buildStairs(this.data);
@@ -112,7 +123,8 @@ export class TowerInterior {
   showAround(h) {
     if (!this.ready) return false;
     const k = this.levelIndexAt(h);
-    if (k === this.shown) return false;
+    const doors = this.writeDoors(k);
+    if (k === this.shown) return doors;
     this.shown = k;
     const L = this.data.levels;
     for (const p of Object.values(this.plans)) {
@@ -138,6 +150,55 @@ export class TowerInterior {
       for (const mesh of s.meshes) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; }
     }
     return true;
+  }
+
+  /** Write the door leaves of the levels around level index k (only when a leaf moved or the shown levels changed). */
+  writeDoors(k) {
+    let changed = false;
+    for (const [kind, pd] of Object.entries(this.doors)) {
+      const p = this.plans[kind];
+      if (!p || !pd.defs.length) continue;
+      const shown = p.levels.filter((li) => Math.abs(li - k) <= 1);
+      const before = pd.dirty || shown.join() !== pd.shown.join();
+      pd.write(shown);
+      changed = changed || before;
+    }
+    return changed;
+  }
+
+  /** PlanDoors of level index k, or null. */
+  doorsAt(k) {
+    const L = this.data.levels[k];
+    return L && L.plan ? this.doors[L.plan] || null : null;
+  }
+
+  /** True when a door leaf that is not fully open on level index k overlaps a body of radius r at local (u, v). */
+  doorBlocks(k, u, v, r) {
+    const pd = this.doorsAt(k);
+    return !!pd && pd.defs.length > 0 && pd.blocks(k, u, v, r);
+  }
+
+  /** Advance this tower's moving doors; body = { k, u, v, r } for the walker inside, or null. True when a leaf moved. */
+  stepDoors(dt, body) {
+    let moved = false;
+    this.push = null;   // local [du, dv] nudge for the walker (PlanDoors.push)
+    for (const pd of Object.values(this.doors)) {
+      if (pd.step(dt, body ? { li: body.k, u: body.u, v: body.v, r: body.r } : null)) moved = true;
+      if (pd.push) this.push = pd.push;
+    }
+    return moved;
+  }
+
+  get doorsBusy() { return Object.values(this.doors).some((pd) => pd.busy); }
+
+  /** Test / debug: open (1) or close (0) every door leaf on level index k at once (k < 0: every level of every plan). */
+  setAllDoors(f, k = -1) {
+    for (const pd of Object.values(this.doors)) {
+      for (const li of pd.levels) {
+        if (k >= 0 && li !== k) continue;
+        for (const dr of pd.defs) pd.set(li, dr, f, true);
+      }
+    }
   }
 
   /**
@@ -177,6 +238,8 @@ export class TowerInterior {
     this.plans = {};
     for (const s of this.stairs) for (const mesh of s.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
     for (const mesh of this.extra) mesh.geometry.dispose();
+    for (const pd of Object.values(this.doors)) pd.dispose();
+    this.doors = {};
     this.stairs = [];
     this.extra = [];
     this.group.removeFromParent();
