@@ -148,6 +148,29 @@
   .wk-row{font-size:14px}
   .wk-switch{min-height:44px;font-size:15px}
 }
+/* PR-5 lift car panel: a floor grid over the view (touch: big buttons) */
+.wk-lift{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.wk-lift[hidden]{display:none}
+.wk-lift-card{
+  pointer-events:auto;width:min(340px, calc(100vw - 32px));max-height:calc(100vh - 120px);overflow:auto;padding:14px;border-radius:18px;
+  background:rgba(16,16,18,.74);
+  -webkit-backdrop-filter:blur(22px) saturate(1.65);
+  backdrop-filter:blur(22px) saturate(1.65);
+  box-shadow:0 12px 40px rgba(0,0,0,.4), inset 0 .5px 0 rgba(255,255,255,.2);
+}
+.wk-lift-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font:600 14px/1.2 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+.wk-lift-x{width:34px;min-width:34px;height:34px;padding:0}
+.wk-lift-grid{display:grid;grid-template-columns:repeat(4, 1fr);gap:8px}
+.wk-lift-b{height:46px;min-width:0;padding:0;border-radius:23px;flex-direction:column;gap:1px;font:600 15px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums;
+  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.wk-lift-b small{font:500 8.5px/1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:.04em;opacity:.8}
+.wk-lift-b.here{box-shadow:inset 0 0 0 1.5px #d8b86a;color:#d8b86a}
+.wk-lift-b.on{background:rgba(255,166,64,.3);box-shadow:inset 0 0 0 1.5px #ffb54a}
+.wk-lift-row{display:flex;justify-content:center;margin-top:10px}
+.wk-lift-open{height:36px;font-size:13px}
+.wk-lift-tip{margin:10px 0 0;text-align:center;font:400 11.5px/1.3 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:rgba(235,235,245,.7)}
+.walk-hud.lifting .wk-use,.walk-hud.paused .wk-lift{display:none}
+@media (pointer: coarse){.wk-lift-b{height:52px;font-size:17px}}
 @media (prefers-reduced-motion: reduce){
   .walk-hud,.wk-btn,.wk-use,.wk-hint,.wk-reticle,.wk-stick,.wk-knob,.wk-switch::before,.wk-switch::after{transition:none}
   .wk-pop,.wk-pop.open{transition:none}

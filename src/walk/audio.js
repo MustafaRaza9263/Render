@@ -139,6 +139,63 @@ export class Footsteps {
     }
   }
 
+  /** PR-5 lift arrival chime: two soft bell tones (each with two partials). */
+  ding() {
+    const c = this.ctx;
+    if (!this.on || !c || c.state !== 'running') return;
+    const t = c.currentTime + 0.01;
+    for (const [f, at] of [[1319, 0], [1047, 0.34]]) {
+      for (const [m, g] of [[1, 0.075], [2.76, 0.014], [5.4, 0.005]]) {
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f * m;
+        const g0 = c.createGain();
+        g0.gain.setValueAtTime(0, t + at);
+        g0.gain.linearRampToValueAtTime(g, t + at + 0.006);
+        g0.gain.exponentialRampToValueAtTime(0.0005, t + at + 1.6 / m);
+        o.connect(g0).connect(this.out);
+        o.start(t + at);
+        o.stop(t + at + 1.7);
+      }
+    }
+  }
+
+  /** PR-5 lift button press: a short click. */
+  button() {
+    const c = this.ctx;
+    if (!this.on || !c || c.state !== 'running') return;
+    this.burst(2800, 3, 0.07, 0.002, 0.02);
+    this.knock(320, 0.05, 0.03, 0.005);
+  }
+
+  /** PR-5 lift travel hum (motor, ropes and air), level 0..1; 0 fades it out. */
+  hum(level) {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    if (!this.humG) {
+      if (level <= 0) return;
+      this.humG = c.createGain();
+      this.humG.gain.value = 0;
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 320; lp.Q.value = 0.7;
+      lp.connect(this.humG).connect(this.out);
+      for (const [type, f, g] of [['sawtooth', 47, 0.5], ['sine', 94, 0.6], ['sine', 141, 0.2]]) {
+        const o = c.createOscillator();
+        o.type = type; o.frequency.value = f;
+        const og = c.createGain(); og.gain.value = g;
+        o.connect(og).connect(lp);
+        o.start();
+      }
+      const n = c.createBufferSource();
+      n.buffer = this.noise; n.loop = true; n.playbackRate.value = 0.5;
+      const ng = c.createGain(); ng.gain.value = 0.8;
+      n.connect(ng).connect(lp);
+      n.start();
+    }
+    const v = this.on ? Math.max(0, Math.min(1, level)) * 0.06 : 0;
+    if (Math.abs(v - (this.humV || 0)) > 0.002) { this.humG.gain.setTargetAtTime(v, c.currentTime, 0.2); this.humV = v; }
+  }
+
   /** Landing after a jump or a drop; impact in m/s. */
   land(kind, impact) {
     const k = Math.min(1.5, 0.5 + impact / 5);

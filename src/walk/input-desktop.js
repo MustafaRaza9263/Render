@@ -31,6 +31,8 @@ export function attachDesktop(walk, canvas) {
       if (!e.repeat) walk.useReq = true;   // PR-4: open / close the door in front
       e.preventDefault();
       walk.host.requestRender();
+    } else if (/^(Digit|Numpad)\d$|^KeyG$|^(Numpad)?Enter$/.test(e.code)) {
+      if (!e.repeat && walk.liftKey && walk.liftKey(e.code)) e.preventDefault();   // PR-5: floor keys in a lift
     } else if (e.code === 'KeyC') {
       walk.crouchKey = true;
       e.preventDefault();

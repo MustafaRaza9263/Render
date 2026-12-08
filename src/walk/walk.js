@@ -11,6 +11,7 @@ import { loadPodium, buildPodiumLights } from './podium.js';
 import { Footsteps } from './audio.js';
 import { PodiumDoors } from './podium-doors.js';
 import { DOOR_NAME } from '../interior/doors.js';
+import { levelTag } from '../interior/lifts.js';
 import { HEAD, RADIUS, RADIUS_CROUCH } from './ground.js';
 import './walk.css';
 
@@ -47,6 +48,8 @@ const BOB_AMP = 0.02;  // m at walking pace
 const STAIR_SPEED_K = 0.45; // horizontal speed on a flight of stairs (0.72 m/s walking: ~2.6 treads a second)
 const STAIR_BOB_K = 0.85;   // head bob on a flight of stairs, one bob per tread (the ramp itself is smooth)
 const BOB_STRIDE = 0.75; // m per step
+const LIFT_KEY_S = 0.9;    // PR-5: a single floor digit waits this long for a second one
+const RUMBLE = 0.0035;     // PR-5: eye shake in a travelling lift at full speed (m)
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -148,6 +151,10 @@ export class WalkMode {
     this.jumpReq = false;
     this.useReq = false;   // PR-4: E / the door button
     this.useText = '';
+    this.liftUI = null;    // PR-5: open car panel { ti, car }
+    this.liftKeys = '';    // PR-5: floor digits typed in a lift
+    this.liftKeyT = 0;
+    this.rumbleT = 0;
     this.podDoors = null;
     this.bodyY = SPAWN.ground; // feet height; follows pos.h on the ground, ballistic in the air
     this.vy = 0;
@@ -184,7 +191,7 @@ export class WalkMode {
       || this.air || Math.abs(this.bodyY - (this.bodyTarget ?? this.pos.h)) > 0.002 || Math.abs(this.eyeH - (this.crouch ? EYE_CROUCH : EYE)) > 0.002
       || Math.abs(this.dip) > 0.001 || this.bobAmp > 0.001 || Math.abs(this.camera.fov - this.fovTarget()) > 0.05
       || Math.abs(this.ambient.intensity - this.indoor * AMBIENT_IN) > 0.01
-      || !!(this.interior && this.interior.doorsBusy) || !!(this.podDoors && this.podDoors.busy);
+      || !!(this.interior && (this.interior.doorsBusy || this.interior.ride)) || !!(this.podDoors && this.podDoors.busy);
   }
 
   buildHud() {
@@ -217,15 +224,24 @@ export class WalkMode {
           <dl class="wk-keys">
             ${this.touch ? `
             <dt>Left thumb</dt><dd>Walk</dd><dt>Drag</dt><dd>Look around</dd>
-            <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd><dt>Door button</dt><dd>Open / close the door in front</dd>` : `
+            <dt>Run</dt><dd>Sprint</dd><dt>Jump</dt><dd>Hop</dd><dt>Crouch</dt><dd>Duck under low decks</dd><dt>Door button</dt><dd>Open / close the door in front, call a lift, choose a floor</dd>` : `
             <dt>W A S D / arrows</dt><dd>Walk</dd><dt>Mouse</dt><dd>Look (click to capture)</dd>
-            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>E</dt><dd>Open / close the door in front</dd><dt>Esc</dt><dd>Pause</dd>`}
+            <dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd><dt>C (hold)</dt><dd>Crouch</dd><dt>E</dt><dd>Open / close the door in front, call a lift, choose a floor</dd><dt>0–9, G</dt><dd>Floor, inside a lift</dd><dt>Esc</dt><dd>Pause</dd>`}
           </dl>
-          <p class="wk-pause-tip">Towers: in through the ground lobby, up the stairs; floor 20 has the sky bridges. The podium hall leads up the car ramps to every parking deck and the roof garden.</p>
+          <p class="wk-pause-tip">Towers: in through the ground lobby, up the stairs or the lifts; floor 20 has the sky bridges. The podium hall leads up the car ramps to every parking deck and the roof garden.</p>
           <div class="wk-pause-row">
             <button type="button" class="wk-btn wk-resume">Resume</button>
             <button type="button" class="wk-btn wk-quit">Exit walk</button>
           </div>
+        </div>
+      </div>
+      <div class="wk-lift" role="dialog" aria-label="Lift panel" aria-hidden="true" hidden>
+        <div class="wk-lift-card">
+          <div class="wk-lift-head"><span class="wk-lift-title"></span><button type="button" class="wk-btn wk-lift-x" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+          <div class="wk-lift-grid"></div>
+          <div class="wk-lift-row"><button type="button" class="wk-btn wk-lift-open">◀ ▶ Open doors</button></div>
+          <p class="wk-lift-tip">${this.touch ? 'Tap a floor.' : 'Click a floor, or type it (0–9, G). Esc closes.'}</p>
         </div>
       </div>
       <div class="wk-reticle" aria-hidden="true"></div>
@@ -250,10 +266,17 @@ export class WalkMode {
     const pause = root.querySelector('.wk-pause');
     root.querySelector('.wk-resume').addEventListener('click', () => this.resume(true));
     root.querySelector('.wk-quit').addEventListener('click', () => { this.resume(false); this.exit(); });
+    const lift = root.querySelector('.wk-lift');
+    lift.querySelector('.wk-lift-x').addEventListener('click', () => this.closeLift(true));
+    lift.querySelector('.wk-lift-open').addEventListener('click', () => { const u = this.liftUI; if (u) this.pickLift(u.car.k); });
+    lift.querySelector('.wk-lift-grid').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]');
+      if (b) this.pickLift(Number(b.dataset.k));
+    });
     const use = root.querySelector('.wk-use');
     use.addEventListener('click', (e) => { e.preventDefault(); this.useReq = true; this.host.requestRender(); });
     return {
-      pause, use, jump: root.querySelector('.wk-jump'), crouch: root.querySelector('.wk-crouch'),
+      lift, pause, use, jump: root.querySelector('.wk-jump'), crouch: root.querySelector('.wk-crouch'),
       root, exit, hint: root.querySelector('.wk-hint'), floor: root.querySelector('.wk-floor'),
       map: root.querySelector('.wk-map canvas'), gear: root.querySelector('.wk-gear'), pop: root.querySelector('.wk-pop'),
       lookZone: root.querySelector('.wk-look-zone'), stickZone: root.querySelector('.wk-stick-zone'),
@@ -444,6 +467,8 @@ export class WalkMode {
     if (document.pointerLockElement) { this.quietUnlock = true; document.exitPointerLock(); }
     this.hud.hint.classList.remove('show');
     this.closeSettings();
+    this.closeLift(false);
+    this.steps.hum(0);
     clearTimeout(this.hintTimer);
     const cam = this.camera;
     const s = this.saved;
@@ -532,11 +557,12 @@ export class WalkMode {
     if (!this.paused) this.stepMove(dt);
     const doors = this.stepDoors(dt);
     const shown = (this.interior ? this.interior.update(this.pos, dt) : false) || doors;
+    this.stepLiftFx(dt);
     this.updateFloorLabel();
     this.updateSurface(dt);
     const fov = this.stepFov(dt);
     const near = this.stepNear();
-    const changed = this.applyCamera(this.stepEye(dt)) || fov || near;
+    const changed = this.applyCamera(this.stepEye(dt) + this.stepRumble(dt)) || fov || near;
     if (changed || shown) this.minimap.draw(this.pos.x, this.pos.z, this.yaw, this.mapLevel());
     return changed || shown;
   }
@@ -557,7 +583,13 @@ export class WalkMode {
     }
     let f = null;
     if (!this.paused && !this.air) {
-      if (it && it.in) { const h = it.doorFocus(this.pos, this.yaw); if (h) f = { kind: 'in', ...h }; }
+      if (it && it.in) {
+        const h = it.doorFocus(this.pos, this.yaw);
+        if (h) f = { kind: 'in', ...h };
+        // PR-5: a lift call panel (nearer than the door), or the car the walker stands in
+        const l = it.liftFocus(this.pos, this.yaw);
+        if (l && (l.kind !== 'call' || !f || l.dist < f.d)) f = { ...l, where: l.kind, kind: 'lift' };
+      }
       else if (this.podDoors && !(it && it.bridge)) { const h = this.podDoors.focus(this.pos, -Math.sin(this.yaw), -Math.cos(this.yaw)); if (h) f = { kind: 'pod', ...h }; }
     }
     if (this.useReq) { this.useReq = false; if (f) this.useDoor(f); }
@@ -565,8 +597,9 @@ export class WalkMode {
     return moved;
   }
 
-  /** Open or close the focused door, with its sound. */
+  /** Open or close the focused door, with its sound. PR-5: call the lift / open the car panel. */
   useDoor(f) {
+    if (f.kind === 'lift') return this.useLift(f);
     const opening = f.kind === 'in' ? f.pd.toggle(f.li, f.dr) === 1 : this.podDoors.toggle(f);
     const t = f.dr.type;
     this.steps.door(f.dr.slide ? 'slide' : t === 'stair' || t === 'service' ? 'steel' : 'swing', opening);
@@ -575,7 +608,8 @@ export class WalkMode {
 
   setUsePrompt(f) {
     let text = '';
-    if (f) {
+    if (f && f.kind === 'lift') text = this.liftPrompt(f);
+    else if (f) {
       const pd = f.kind === 'in' ? f.pd : f.it.pd, li = f.kind === 'in' ? f.li : 0;
       const a = pd.anim.get(`${li}:${f.dr.i}`);
       const open = a ? a.target === 1 : pd.frac(li, f.dr) > 0.5;
@@ -586,6 +620,141 @@ export class WalkMode {
     const el = this.hud.use;
     el.innerHTML = text ? `${this.touch ? '' : '<kbd>E</kbd>'}<span>${text}</span>` : '';
     el.hidden = !text;
+  }
+
+  /** PR-5: E on a lift call panel calls that car; E in a car opens the floor panel. */
+  useLift(f) {
+    const lifts = f.ti.lifts;
+    if (f.where === 'call') {
+      lifts.call(f.car, f.k);
+      this.steps.button();
+    } else if (f.where === 'car') this.openLift(f.ti, f.car);
+    this.host.requestRender();
+  }
+
+  /** Prompt text for a lift focus ('' when there is nothing to press). */
+  liftPrompt(f) {
+    const c = f.car, L = f.ti.data.levels, name = c.s.name;
+    if (f.where === 'riding') return '';
+    if (f.where === 'car') return 'Choose floor';
+    const here = c.state !== 'moving' && c.state !== 'starting' && c.k === f.k;
+    if (here && (c.door > 0 || c.target === 1)) return `Hold doors · ${name}`;
+    if (c.calls.has(f.k)) {
+      const tag = c.tag.split('|');
+      return `${name} coming · ${tag[0]}${tag[1] === '1' ? ' ▲' : tag[1] === '-1' ? ' ▼' : ''}`;
+    }
+    return `Call ${name} · ${levelTag(L[c.k].n) === levelTag(L[f.k].n) ? 'here' : `at ${tag2(L, c)}`}`;
+  }
+
+  /** Floor panel inside a car: every stop, the current one marked, the called ones lit. */
+  openLift(ti, car) {
+    const el = this.hud.lift;
+    const L = ti.data.levels;
+    this.liftUI = { ti, car };
+    el.querySelector('.wk-lift-title').textContent = `${ti.name} · ${car.s.name}`;
+    const grid = el.querySelector('.wk-lift-grid');
+    grid.innerHTML = car.s.stops.slice().reverse().map((k) => {
+      const n = L[k].n;
+      const cls = `wk-btn wk-lift-b${k === car.k ? ' here' : ''}${car.calls.has(k) ? ' on' : ''}`;
+      return `<button type="button" class="${cls}" data-k="${k}" aria-label="${n === 'G' ? 'Ground' : `Floor ${n}`}">${levelTag(n)}${n === 20 ? '<small>Connect</small>' : ''}</button>`;
+    }).join('');
+    el.hidden = false;
+    el.setAttribute('aria-hidden', 'false');
+    this.hud.root.classList.add('lifting');
+    if (document.pointerLockElement) { this.quietUnlock = true; document.exitPointerLock(); }
+    const cur = grid.querySelector('.here') || grid.firstElementChild;
+    if (cur && !this.touch) cur.focus({ preventScroll: true });
+    this.host.requestRender();
+  }
+
+  closeLift(relock) {
+    if (!this.liftUI) return;
+    this.liftUI = null;
+    const el = this.hud.lift;
+    el.hidden = true;
+    el.setAttribute('aria-hidden', 'true');
+    this.hud.root.classList.remove('lifting');
+    if (relock && this.active && !this.touch && this.host.canvas.requestPointerLock) {
+      try { const p = this.host.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* drag-to-look still works */ }
+    }
+    this.host.requestRender();
+  }
+
+  /** A floor picked on the panel (or typed): the doors close and the car goes. */
+  pickLift(k) {
+    const u = this.liftUI || (this.interior && this.interior.liftCar ? { ti: this.interior.in, car: this.interior.liftCar } : null);
+    if (!u) return;
+    u.ti.lifts.choose(u.car, k);
+    this.steps.button();
+    this.closeLift(true);
+  }
+
+  /** Number keys in a lift: 1-2 digits pick a floor (one digit waits LIFT_KEY_S for a second), 0 or G the ground. */
+  liftKey(code) {
+    const it = this.interior;
+    if (!this.active || this.paused || !(this.liftUI || (it && it.liftCar && !it.ride))) return false;
+    if (code === 'KeyG') { this.liftKeys = ''; this.pickTag('G'); return true; }
+    if (code === 'Enter' || code === 'NumpadEnter') {
+      if (!this.liftKeys) return false;
+      this.flushLiftKeys();
+      return true;
+    }
+    const m = /^(?:Digit|Numpad)(\d)$/.exec(code);
+    if (!m) return false;
+    this.liftKeys += m[1];
+    this.liftKeyT = LIFT_KEY_S;
+    if (this.liftKeys.length >= 2 || this.liftKeys === '0') this.flushLiftKeys();
+    return true;
+  }
+
+  flushLiftKeys() {
+    const s = this.liftKeys;
+    this.liftKeys = '';
+    if (s) this.pickTag(s === '0' ? 'G' : String(Number(s)));
+  }
+
+  pickTag(tag) {
+    const u = this.liftUI || (this.interior && this.interior.liftCar ? { ti: this.interior.in, car: this.interior.liftCar } : null);
+    if (!u) return;
+    const L = u.ti.data.levels;
+    const k = u.car.s.stops.find((i) => levelTag(L[i].n) === tag);
+    if (k === undefined) { this.flashHint(`No lift stop ${tag}`); return; }
+    if (!this.liftUI) this.liftUI = u;
+    this.pickLift(k);
+  }
+
+  flashHint(text) {
+    const el = this.hud.hint;
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(this.hintTimer);
+    this.hintTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  /** Lift sounds (chime, doors, buttons), the travel hum, the digit timer; closes the panel when the walker leaves the car. */
+  stepLiftFx(dt) {
+    const it = this.interior;
+    if (!it) return;
+    for (const e of it.liftEvents) {
+      if (!e.here) continue;
+      if (e.type === 'ding') this.steps.ding();
+      else if (e.type === 'open' || e.type === 'close') this.steps.door('slide', e.type === 'open');
+    }
+    it.liftEvents.length = 0;
+    const r = it.ride;
+    this.steps.hum(r ? Math.min(1, 0.25 + Math.abs(r.v) / 6) : 0);
+    if (this.liftKeys) { this.liftKeyT -= dt; if (this.liftKeyT <= 0) this.flushLiftKeys(); }
+    if (this.liftUI && it.liftCar !== this.liftUI.car) this.closeLift(false);
+  }
+
+  /** Eye shake in a travelling lift: a fine rumble with the speed and a nudge with the acceleration. */
+  stepRumble(dt) {
+    const r = this.interior && this.interior.ride;
+    if (!r || reducedMotion()) return 0;
+    this.rumbleT += dt;
+    const t = this.rumbleT, sp = Math.min(1, Math.abs(r.v) / 6);
+    const n = Math.sin(t * 61) * 0.5 + Math.sin(t * 37.3 + 1.3) * 0.35 + Math.sin(t * 89.1 + 0.4) * 0.15;
+    return RUMBLE * sp * n - r.a * 0.004;
   }
 
   /** HUD label such as "Floor 14 · Imperial"; hidden on the street. */
@@ -612,6 +781,7 @@ export class WalkMode {
       this.jumpReq = false;
       if (!this.air && !this.crouch && !this.paused) { this.air = true; this.vy = JUMP_V; }
     }
+    if (it && it.ride) { this.air = false; this.vy = 0; this.bodyY = ground; this.bodyTarget = ground; }   // PR-5: the car carries the feet
     if (!this.air && this.bodyY - ground > FALL_GAP) { this.air = true; this.vy = 0; }
     if (this.air) {
       this.vy -= GRAVITY * dt;
@@ -831,8 +1001,16 @@ export class WalkMode {
     if (e.key !== 'Escape' || !this.active || document.pointerLockElement) return;
     if (performance.now() - this.lockReleasedAt < ESC_GRACE_MS) return;
     e.preventDefault();
+    if (this.liftUI) { this.closeLift(true); return; }
     if (this.hud.pop.classList.contains('open')) { this.closeSettings(); this.hud.gear.focus({ preventScroll: true }); return; }
     if (this.paused) this.resume(true);
     else this.pause();
   }
+}
+
+/** Car position as a floor tag for the call prompt ('14', 'G'). */
+function tag2(L, c) {
+  let k = 0;
+  for (let i = 0; i < L.length; i++) if (L[i].y <= c.y + 1.2) k = i;
+  return levelTag(L[k].n);
 }
