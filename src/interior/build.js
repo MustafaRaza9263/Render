@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE } from './raster.js';
+import { CELL, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
 
 // Geometry for one plan kind, in tower-local metres: x = u, z = v, y = 0 at the finished floor level.
@@ -10,7 +10,13 @@ const M = 0.01;
 const DOOR_HEAD = 2.13;
 const SILL = 0.9;
 const WIN_HEAD = 2.29;
-const FINISH = 0.012;   // floor finish above the GLB slab top, ceiling below the next slab, so they never z-fight
+// The GLB slab top is at the level y and its soffit at the next level y - consts.slab (measured by glb_solids.mjs, +-3 mm),
+// so the generated floor sits FLOOR_FINISH above the one and the ceiling CEIL_GAP below the other: no coplanar faces.
+const FLOOR_FINISH = 0.02;
+const CEIL_GAP = 0.03;
+const COVERED = 0.7;    // a generated piece whose footprint is this much inside the GLB solids (or a DWG wall) is not drawn
+const FRAME_T = 0.2;    // door frame depth across the wall (the lintel is 0.16, so the frame stands 2 cm proud each side)
+const FRAME_W = 0.05;   // jamb / head width
 const LINE_T = 0.12;    // open DWG wall lines become strips this thick
 const LOBBY_T = 0.2;
 const PASS_BASE = 0.3;  // underside of the passage floor boxes (m, absolute), matches the GLB cut box
@@ -151,7 +157,7 @@ function passageParts(data, grid, wall, floor, ceil) {
   }
   for (const b of buckets.values()) {
     const g = { u0, v0, nu, nv, a: b.a };
-    for (const r of greedyRects(g, 1)) floor.push(rectBox(r, base, b.h - y0 + FINISH));
+    for (const r of greedyRects(g, 1)) floor.push(rectBox(r, base, b.h - y0 + FLOOR_FINISH));
   }
   const g = { u0, v0, nu, nv, a: new Uint8Array(nu * nv) };
   for (let k = 0; k < a.length; k++) if (a[k] === PASSAGE) g.a[k] = 1;
@@ -184,8 +190,55 @@ function passageParts(data, grid, wall, floor, ceil) {
 }
 
 /**
+ * Footprint coverage test on the plan grid: share of the cells of polygon `pts` (flat metres) that are set in `mask`.
+ * Pieces too thin to cover a cell centre are tested on their centre line cells. Uses one scratch grid.
+ */
+function coverTester(grid) {
+  const scratch = blankLike(grid);
+  const { nu, nv, u0, v0 } = grid;
+  return (pts, mask) => {
+    let iu0 = nu, iu1 = -1, jv0 = nv, jv1 = -1;
+    for (let k = 0; k < pts.length; k += 2) {
+      const i = Math.floor((pts[k] - u0) / CELL), j = Math.floor((pts[k + 1] - v0) / CELL);
+      iu0 = Math.min(iu0, i); iu1 = Math.max(iu1, i); jv0 = Math.min(jv0, j); jv1 = Math.max(jv1, j);
+    }
+    iu0 = Math.max(0, iu0); jv0 = Math.max(0, jv0); iu1 = Math.min(nu - 1, iu1); jv1 = Math.min(nv - 1, jv1);
+    fillPoly(scratch, pts, 1);
+    let n = 0, hit = 0;
+    for (let j = jv0; j <= jv1; j++) {
+      for (let i = iu0; i <= iu1; i++) {
+        const k = j * nu + i;
+        if (!scratch.a[k]) continue;
+        scratch.a[k] = 0; n++;
+        if (mask.a[k]) hit++;
+      }
+    }
+    if (n) return hit / n;
+    // thin piece: sample its outline vertices' mid points
+    let m = 0;
+    for (let k = 0; k < pts.length; k += 2) {
+      const q = (k + 2) % pts.length;
+      const i = Math.floor(((pts[k] + pts[q]) / 2 - u0) / CELL), j = Math.floor(((pts[k + 1] + pts[q + 1]) / 2 - v0) / CELL);
+      if (i >= 0 && j >= 0 && i < nu && j < nv && mask.a[j * nu + i]) m++;
+    }
+    return m / (pts.length / 2);
+  };
+}
+
+/** Door frame: two jambs and a head, FRAME_T deep, round the opening a-b (metres), head at DOOR_HEAD. */
+function doorFrame(au, av, bu, bv, out) {
+  const L = Math.hypot(bu - au, bv - av);
+  if (L < 0.3) return;
+  const tu = (bu - au) / L, tv = (bv - av) / L, h = FRAME_W / 2;
+  for (const [cu, cv] of [[au, av], [bu, bv]]) out.push(segBox(cu - tu * h, cv - tv * h, cu + tu * h, cv + tv * h, FRAME_T, 0, DOOR_HEAD));
+  out.push(segBox(au - tu * h, av - tv * h, bu + tu * h, bv + tv * h, FRAME_T, DOOR_HEAD - FRAME_W, DOOR_HEAD));
+}
+
+/**
  * Build the merged geometries for one plan. `grid` comes from rasterPlan(data, kind).
- * Returns { wall, floor, ceil, col, liftDoor } BufferGeometries (any may be null).
+ * On typ/conn, DWG pieces that the exterior GLB already draws (footprint COVERED inside the GLB solids, glbMask grown by a
+ * cell) are left out, and so are wall lines / window spans that only repeat a DWG wall polygon: no double, coplanar walls.
+ * Returns { wall, floor, ceil, col, liftDoor, frame } BufferGeometries (any may be null).
  */
 export function buildPlan(data, kind, grid) {
   const plan = data.plans[kind];
@@ -193,27 +246,43 @@ export function buildPlan(data, kind, grid) {
   const wall = [];
   const col = [];
   const doors = [];
-  for (const w of plan.walls) wall.push(extrude(cmPts(w), 0, H));
+  const frame = [];
+  const cover = coverTester(grid);
+  const glb = kind === 'gnd' ? null : dilate(glbMask(data, kind, grid), 1);
+  const dwg = blankLike(grid);
+  for (const w of plan.walls) fillPoly(dwg, cmPts(w), 1);
+  const drawn = (pts, alsoDwg) => !(glb && cover(pts, glb) >= COVERED) && !(alsoDwg && cover(pts, dwg) >= COVERED);
+  const seen = new Set();
+  for (const w of plan.walls) {
+    const key = w.join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const p = cmPts(w);
+    if (drawn(p, false)) wall.push(extrude(p, 0, H));
+  }
   for (const l of plan.lines) {
     const p = cmPts(l);
-    if (Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.02) wall.push(segBox(p[0], p[1], p[2], p[3], LINE_T, 0, H));
+    if (Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.02 && drawn(segPts(p[0], p[1], p[2], p[3], LINE_T), true)) wall.push(segBox(p[0], p[1], p[2], p[3], LINE_T, 0, H));
   }
   for (const w of plan.wins) {
     const p = cmPts(w);
+    if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.15), true)) continue;
     wall.push(segBox(p[0], p[1], p[2], p[3], 0.15, 0, SILL));
     if (H > WIN_HEAD + 0.02) wall.push(segBox(p[0], p[1], p[2], p[3], 0.15, WIN_HEAD, H));
   }
   if (H > DOOR_HEAD + 0.05) {
     for (const d of plan.doors) {
       const p = cmPts(d);
+      if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) continue;
       wall.push(segBox(p[0], p[1], p[2], p[3], 0.16, DOOR_HEAD, H));
+      doorFrame(p[0], p[1], p[2], p[3], frame);
     }
   }
   const floor = [];
   const ceil = [];
   if (kind === 'gnd') { lobbyWalls(data, H, wall); passageParts(data, grid, wall, floor, ceil); }
-  for (const c of plan.cols) col.push(rectBox(cmRect(c), 0, H));
-  for (const c of plan.lifts) { col.push(rectBox(cmRect(c), 0, H)); doors.push(liftDoor(c, H)); }
+  for (const c of plan.cols) { const r = cmRect(c); if (drawn(rectPts(r), false)) col.push(rectBox(r, 0, H)); }
+  for (const c of plan.lifts) { const r = cmRect(c); if (drawn(rectPts(r), false)) col.push(rectBox(r, 0, H)); doors.push(liftDoor(c, H)); }
   const rects = greedyRects(grid, OPEN);
   const merge = (list) => {
     if (!list.length) return null;
@@ -226,7 +295,8 @@ export function buildPlan(data, kind, grid) {
     wall: merge(wall),
     col: merge(col),
     liftDoor: merge(doors),
-    floor: merge(rects.length ? [quads(rects, FINISH, true), ...floor] : floor),
-    ceil: merge(rects.length ? [quads(rects, H - FINISH, false), ...ceil] : ceil),
+    frame: merge(frame),
+    floor: merge(rects.length ? [quads(rects, FLOOR_FINISH, true), ...floor] : floor),
+    ceil: merge(rects.length ? [quads(rects, H - CEIL_GAP, false), ...ceil] : ceil),
   };
 }

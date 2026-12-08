@@ -8,7 +8,7 @@ import { buildStairs } from './stairs.js';
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
 
 const PLANS = ['gnd', 'typ', 'conn'];
-const MAT_KEYS = ['wall', 'col', 'liftDoor', 'floor', 'ceil'];
+const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil'];
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _bq = new THREE.Quaternion();

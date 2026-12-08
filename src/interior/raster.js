@@ -9,6 +9,7 @@ export const SHAFT = 2;
 export const PASSAGE = 3;   // entrance passage floor (ground plan only); walkable, height set by collide.js passageH
 export const APRON = 4;     // 0.5 m of street in front of the passage's outer end: walkable, not drawn; the street/interior hand-over zone
 export const APRON_LEN = 0.5;
+export const FACADE_ZONE = 1.0;   // GLB solids this close to the floor outline block the walker (rasterPlan)
 
 const M = 0.01; // data is integer centimetres
 
@@ -90,11 +91,67 @@ export function plansStairs(data, kind) {
   return kind === 'gnd' ? data.stairs.filter((s) => s.from === 'G') : data.stairs;
 }
 
+/** A grid of the same size as g with an empty Uint8Array (masks and scratch rasters). */
+export function blankLike(g) {
+  return { u0: g.u0, v0: g.v0, nu: g.nu, nv: g.nv, a: new Uint8Array(g.nu * g.nv) };
+}
+
+/** Grow mask cells (value 1) by `n` cells in the 8-neighbourhood. Returns a new mask grid. */
+export function dilate(m, n = 1) {
+  let cur = m;
+  for (let s = 0; s < n; s++) {
+    const out = blankLike(cur), { nu, nv, a } = cur;
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        if (!a[j * nu + i]) continue;
+        for (let dj = -1; dj <= 1; dj++) {
+          const jj = j + dj;
+          if (jj < 0 || jj >= nv) continue;
+          for (let di = -1; di <= 1; di++) { const ii = i + di; if (ii >= 0 && ii < nu) out.a[jj * nu + ii] = 1; }
+        }
+      }
+    }
+    cur = out;
+  }
+  return cur;
+}
+
+/** Cut boxes (cm rects) under which the GLB is discarded on at least one level that uses plan `kind`. */
+export function planCuts(data, kind) {
+  const ys = data.levels.filter((l) => l.plan === kind).map((l) => l.y);
+  if (!ys.length) return [];
+  const lo = Math.min(...ys), hi = Math.max(...ys) + 3;
+  return data.cuts.filter((c) => c.y1 > lo && c.y0 < hi).map((c) => c.rect);
+}
+
+/**
+ * Where the exterior GLB stands as a vertical solid on plan `kind` (plans[kind].glb from tools/interior/glb_solids.mjs):
+ * full-height `solid` cells, plus the low `rail` cells when withRail. Cells under the plan's GLB cut boxes are left out
+ * (the GLB is not drawn there). Mask grid on g (1 = GLB). Plans without GLB data give an empty mask.
+ */
+export function glbMask(data, kind, g, withRail = true) {
+  const m = blankLike(g);
+  const glb = data.plans[kind] && data.plans[kind].glb;
+  if (!glb) return m;
+  for (const r of glb.solid) fillRect(m, cmRect(r), 1);
+  if (withRail) for (const r of glb.rail) fillRect(m, cmRect(r), 1);
+  for (const r of planCuts(data, kind)) fillRect(m, cmRect(r), 0);
+  return m;
+}
+
+/** DWG door openings as strips `t` metres across the wall (mask grid on g). */
+export function doorMask(plan, g, t = 0.6) {
+  const m = blankLike(g);
+  for (const d of plan.doors) fillPoly(m, segPts(d[0] * M, d[1] * M, d[2] * M, d[3] * M, t), 1);
+  return m;
+}
+
 /**
  * Collision/floor grid for one plan kind ('typ' | 'conn' | 'gnd').
  * Open area: typ/conn = slab outline + data.open rects (the GLB slab outline has the GLB stair-well notches cut out);
- * gnd = data.lobby rect. Then walls, line strips (0.12 m), window strips (0.2 m), columns and lifts are WALL,
- * and stair shafts are SHAFT.
+ * gnd = data.lobby rect. Then walls, line strips (0.12 m), window strips (0.2 m), columns and lifts are WALL, on typ/conn
+ * so are the GLB solids and rails within FACADE_ZONE of the floor outline (glbMask, DWG doorways kept open), and stair
+ * shafts are SHAFT.
  */
 export function rasterPlan(data, kind) {
   const plan = data.plans[kind];
@@ -117,11 +174,19 @@ export function rasterPlan(data, kind) {
     fillPoly(g, slab, OPEN);
     for (const r of data.open) fillRect(g, cmRect(r), OPEN);
   }
+  const edge = blankLike(g);   // outside the floor outline
+  for (let k = 0; k < g.a.length; k++) if (g.a[k] === WALL) edge.a[k] = 1;
   for (const w of plan.walls) fillPoly(g, cmPts(w), WALL);
   for (const l of plan.lines) fillPoly(g, segPts(l[0] * M, l[1] * M, l[2] * M, l[3] * M, 0.12), WALL);
   for (const w of plan.wins) fillPoly(g, segPts(w[0] * M, w[1] * M, w[2] * M, w[3] * M, 0.2), WALL);
   for (const c of plan.cols) fillRect(g, cmRect(c), WALL);
   for (const c of plan.lifts) fillRect(g, cmRect(c), WALL);
+  if (kind !== 'gnd') {
+    // The GLB facade, perimeter columns and balcony rails block too (within FACADE_ZONE of the floor edge), except across
+    // the DWG doorways. Inside that zone the DWG walls decide: the GLB partitions there do not always match the plan doors.
+    const glb = glbMask(data, kind, g), door = doorMask(plan, g), zone = dilate(edge, Math.round(FACADE_ZONE / CELL));
+    for (let k = 0; k < g.a.length; k++) if (glb.a[k] && zone.a[k] && !door.a[k]) g.a[k] = WALL;
+  }
   if (legs.length) fillRect(g, apronRect(legs[legs.length - 1]), APRON);
   legs.forEach((l, i) => {
     const m = cmRect(l.rect);
