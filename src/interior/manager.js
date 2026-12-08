@@ -25,6 +25,9 @@ const RAIL = 0.35;      // bridge deck: keep this far from the glass rails along
 const DECK_IN = 1.3;    // bridge deck rect reaches this far into the towers' Connect slabs (hand-over overlap)
 const PASS_PROBE = 0.2; // street walkers keep their centre this far out of an entrance passage
 const AXIS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const LAMP_N = 4;          // PR-6 real lights near the walker
+const LAMP_RANGE = 7;      // m
+const LAMP_I = 6;          // candela
 export const TOWER_IDS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 function idle() {
@@ -70,9 +73,20 @@ export class InteriorManager {
     this.decks = [];
     this.doorCuts = doorCutMatrices();
     this.ride = null;     // PR-5: lift car the walker rides (travelling), or null
+    this.lampKey = '';    // PR-6: the downlights the light pool sits at (placeLamps)
     this.liftCar = null;  // lift car the walker stands in (any state), or null
     this.liftEvents = []; // PR-5 lift events since walk.js last took them (ding, open, close, depart)
     this.groundRef = null; // walk.js ground (createGround), for the door nudge (move() hands street exits to it)
+    // PR-6: a fixed pool of real lights (a constant light count, so no shader rebuilds) moved to the downlights nearest the
+    // walker on their level; every other fixture is emissive only
+    this.lamps = [];
+    for (let i = 0; i < LAMP_N; i++) {
+      const l = new THREE.PointLight('#ffe6c7', 0, LAMP_RANGE, 2);
+      l.name = `hall_lamp_${i}`;
+      l.castShadow = false;
+      this.root.add(l);
+      this.lamps.push(l);
+    }
     // Entrance passages of every tower, so a street walker cannot walk into one before that tower has been built.
     this.gates = [];
     for (const id of TOWER_IDS) {
@@ -98,7 +112,7 @@ export class InteriorManager {
     rec.promise = fetchJson(`models/seven/interior/${id}.json`, { priority })
       .then(async (data) => {
         if (data.v !== DATA_V) throw new Error(`interior ${id}: data v${data.v}, expected v${DATA_V}`);
-        const ti = new TowerInterior(data);
+        const ti = new TowerInterior(data, this.decks);
         this.root.add(ti.group);
         await ti.build(idle);
         if (this.towers.get(id) !== rec) { ti.dispose(); return null; }
@@ -160,7 +174,37 @@ export class InteriorManager {
     if (this.stepDoors(pos, dt)) changed = true;
     if (this.stepLifts(pos, dt)) changed = true;
     for (const r of this.towers.values()) if (r.ti && r.ti.showAround(pos.h)) changed = true;
+    if (this.placeLamps(pos)) changed = true;
     return changed;
+  }
+
+  /** PR-6: move the light pool to the downlights nearest the walker (inside a tower, same level); off elsewhere. */
+  placeLamps(pos) {
+    const ti = this.in;
+    let pick = [];
+    if (ti && ti.ready) {
+      const k = ti.levelIndexAt(pos.h), lv = ti.data.levels[k];
+      const p = lv && lv.plan ? ti.plans[lv.plan] : null;
+      if (p && p.lamps.length) {
+        const q = webToLocal(ti.data.frame, pos.x, pos.z);
+        pick = p.lamps.map((l) => [l, (l[0] - q.u) ** 2 + (l[1] - q.v) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, LAMP_N).map((x) => x[0]);
+        const key = `${ti.id}:${k}:${pick.map((l) => l.join()).join('|')}`;
+        if (key === this.lampKey) return false;
+        this.lampKey = key;
+        const fr = ti.data.frame, a = THREE.MathUtils.degToRad(fr.a), c = Math.cos(a), s = Math.sin(a);
+        this.lamps.forEach((L, i) => {
+          const l = pick[i];
+          if (!l) { L.intensity = 0; return; }
+          L.position.set(fr.cx + l[0] * c - l[1] * s, lv.y + l[2], fr.cz + l[0] * s + l[1] * c);
+          L.intensity = LAMP_I;
+        });
+        return true;
+      }
+    }
+    if (this.lampKey === null) return false;
+    this.lampKey = null;
+    for (const L of this.lamps) L.intensity = 0;
+    return true;
   }
 
   /** PR-4: advance the moving door leaves of the built towers (the walker's body stops a leaf). True when one moved. */
