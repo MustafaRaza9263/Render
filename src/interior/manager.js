@@ -88,10 +88,13 @@ export class InteriorManager {
     // walker on their level; every other fixture is emissive only
     this.lamps = [];
     for (let i = 0; i < LAMP_N; i++) {
-      const l = new THREE.PointLight('#ffe6c7', 0, LAMP_RANGE, 2);
+      // PR-D: downward spots (69 deg half angle, soft edge) instead of points, so a fitting just under the ceiling does not
+      // blow a hot spot onto the ceiling right above the walker; same light count, same candela
+      const l = new THREE.SpotLight('#ffe6c7', 0, LAMP_RANGE, 1.2, 0.6, 2);
       l.name = `hall_lamp_${i}`;
       l.castShadow = false;
       this.root.add(l);
+      this.root.add(l.target);
       this.lamps.push(l);
     }
     // Entrance passages of every tower, so a street walker cannot walk into one before that tower has been built.
@@ -213,6 +216,7 @@ export class InteriorManager {
           const l = pick[i];
           if (!l) { L.intensity = 0; return; }
           L.position.set(fr.cx + l[0] * c - l[1] * s, lv.y + l[2], fr.cz + l[0] * s + l[1] * c);
+          L.target.position.set(L.position.x, L.position.y - 3, L.position.z);
           L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
           L.distance = LAMP_RANGE;
           L.intensity = LAMP_I * (1 + 0.5 * n);
@@ -241,6 +245,7 @@ export class InteriorManager {
         if (!l) { L.intensity = 0; return; }
         const kd = OUT_KIND[l[3]];
         L.position.set(l[0], l[1], l[2]);
+        L.target.position.set(L.position.x, L.position.y - 3, L.position.z);
         if (l[3] === 0) L.color.copy(LAMP_PARK); // parking LED battens: neutral-cool, day and night
         else L.color.copy(LAMP_DAY).lerp(LAMP_NIGHT, n);
         L.distance = kd[0];
