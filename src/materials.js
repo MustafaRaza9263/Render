@@ -237,7 +237,7 @@ function worldTile(mat, scale) {
  *  uCutM[i] maps world space onto the box's unit cube [-1, 1]^3. Shared by every real material, so
  *  changing the values never recompiles anything. uCutN = 0 turns it off. */
 export const CUT = {
-  MAX: 16,   // tower cuts (up to 5) + bridge doorways (up to 3) + podium doors (src/data/podium_doors.js), with room to spare
+  MAX: 16,   // tower cuts (up to 9: stairs, lobby, entry, PR-3 deck doorways / foyer / wing / wedge boxes) + runtime bridge doorways for skew deck ends + podium doors (src/data/podium_doors.js), with room to spare
   uCutN: { value: 0 },
   uCutM: { value: Array.from({ length: 16 }, () => new THREE.Matrix4()) },
 };

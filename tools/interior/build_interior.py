@@ -46,8 +46,11 @@ STAIR_UP = {'T1': ['main'], 'T3': ['emg'], 'T4': ['emg'], 'T6': ['emg']}
 # T2 wing20: on the Connect floor the north-east wing (where the T2-T1 bridge lands) is reached the way the typical
 #   floors reach that flat: past the cargo lift at u 4.6..5.55 (the flat entrance, DWG ENT at u 5.5, v 8.2); the GLB
 #   planter rails there (u 4.9..5.3, v 5.8..9.1) are not drawn on that floor. The rail along the void (u 5.6) stays.
+# T1 wedge20: the sloped grey wedge on the Connect floor is a lone GLB facade_grey_panel triangle (its partner is missing)
+#   in the plane v 1.37, u 2.67..8.07, y 73.93..78.8; it is not drawn (the wall end at u 2.67 stays).
 # T3/T4 wingN, wingS: the Connect -u wing doorways (EXTRA_DOORS) go through the GLB passage walls (v +-0.9..1.5).
 EXTRA_CUTS = {
+    'T1': [('wedge20', [2.75, 1.29, 8.15, 1.45], (73.80, 78.85))],
     'T2': [('wing20', [4.62, 6.15, 5.55, 9.20], 'conn')],
     'T3': [('foyer1', [0.30, -8.00, 2.55, -6.20], 'typ'), ('wingN', [-6.58, 0.80, -5.22, 1.30], 'conn'), ('wingS', [-6.58, -1.60, -5.22, -0.80], 'conn')],
     'T4': [('wingN', [-6.58, 0.80, -5.22, 1.30], 'conn'), ('wingS', [-6.58, -1.60, -5.22, -0.80], 'conn')],
@@ -60,6 +63,8 @@ EXTRA_DOORS = {
     'T3': {'conn': [[-660, 99, -520, 99], [-660, -99, -520, -99]]},
     'T4': {'conn': [[-660, 95, -520, 95], [-660, -103, -520, -103]]},
 }
+DECK_INSIDE = 1.0   # PR-3 bridge doorway: open floor this far inside the deck end ...
+DECK_REACH = 1.6    # ... and this far out over the deck
 CELL = 0.1
 
 def cm(x): return int(round(x * 100))
@@ -571,6 +576,62 @@ def levels():
     out.append({'n': 'R', 'y': ROOF_Y, 'plan': None})
     return out
 
+# ---------- bridges ----------
+def compute_decks():
+    br = json.load(open(f'{GEN}/bridges_tris.json'))
+    pts = []
+    for o in br:
+        if o['mat'] != 'concrete': continue
+        T = np.array(o['tris']).reshape(-1, 3, 3)
+        n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); Ln = np.linalg.norm(n, axis=1); ny = n[:, 1] / np.maximum(Ln, 1e-9)
+        cy = T[:, :, 1].mean(1); m = (ny > 0.98) & (cy > 74.0) & (cy < 74.2)
+        pts.append(T[m])
+    D = np.concatenate(pts)
+    # cluster deck triangles into strips by centroid connectivity (1.5 m)
+    C = D[:, :, [0, 2]].mean(1)
+    lab = -np.ones(len(C), int); k = 0
+    for i in range(len(C)):
+        if lab[i] >= 0: continue
+        stack = [i]; lab[i] = k
+        while stack:
+            j = stack.pop()
+            near = np.where((lab < 0) & (np.hypot(*(C - C[j]).T) < 3.0))[0]
+            lab[near] = k; stack.extend(near.tolist())
+        k += 1
+    decks = []
+    for c in range(k):
+        P = D[lab == c][:, :, [0, 2]].reshape(-1, 2)
+        area = 0
+        for tri in D[lab == c]:
+            a, b, d = tri[:, [0, 2]]; area += abs((b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1])) / 2
+        if area < 50: continue
+        best = None
+        for ang in np.radians(np.arange(0, 180, 0.25)):
+            cth, sth = math.cos(ang), math.sin(ang)
+            q = P @ np.array([[cth, -sth], [sth, cth]])
+            ext = np.ptp(q, axis=0); ar = ext[0] * ext[1]
+            if best is None or ar < best[0]: best = (ar, ang, q.min(0), q.max(0))
+        ar, ang, mn, mx = best
+        cth, sth = math.cos(ang), math.sin(ang)
+        # long axis = x' if longer
+        L0, W0 = mx - mn
+        ctr = np.array([(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2]) @ np.array([[cth, sth], [-sth, cth]])
+        if L0 >= W0: axis = (cth, sth); L, Wd = L0, W0
+        else: axis = (-sth, cth); L, Wd = W0, L0
+        a = ctr - np.array(axis) * L / 2; b = ctr + np.array(axis) * L / 2
+        # which towers do the ends touch
+        def nearest(p):
+            return min(transform, key=lambda t: math.dist(p, transform[t]['site_center_xz']))
+        decks.append({'a': [round(a[0], 2), round(a[1], 2)], 'b': [round(b[0], 2), round(b[1], 2)], 'w': round(Wd, 2),
+                      'y': 74.08, 'fill': round(area / (L * Wd), 3), 'link': [nearest(a), nearest(b)]})
+    uniq = []
+    for dk in decks:
+        if not any(math.dist(dk['a'], u['a']) < 1 and math.dist(dk['b'], u['b']) < 1 for u in uniq): uniq.append(dk)
+    decks = uniq
+    return decks
+
+DECKS = compute_decks()
+
 report = {}
 for t in range(1, 8):
     tid = f'T{t}'
@@ -695,19 +756,45 @@ for t in range(1, 8):
     for st in stairs:
         st['up'] = 1 if st['id'] in STAIR_UP.get(tid, ()) else 0
     lobby_cm = [cm(x) for x in lobby]
+    # PR-3: sky bridge doorways. A deck end that meets this tower square to its frame gets a conn plan open rect from 1.0 m
+    # inside the facade to DECK_REACH out over the deck (the walker hands over to the tower within 1.3 m of the deck end and
+    # its edge probes need floor 0.25 m further), and a GLB cut box matching the runtime doorway box (manager.js
+    # cutMatrices: 1.6 m deep, deck width less 0.4 m each side, floor + 0.05..2.6 m), so the GLB facade there no longer
+    # blocks the raster either (the T5-T6 and T6-T7 decks stopped at the tower end).
+    deck_cuts, deck_open = [], []
+    for di, dk in enumerate(DECKS):
+        if tid not in dk['link']: continue
+        end = dk['link'].index(tid)
+        a_, b_ = (dk['a'], dk['b']) if end == 0 else (dk['b'], dk['a'])
+        ang = math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0])) - fr['a']
+        rel = ang % 90
+        if min(rel, 90 - rel) > 1.0: continue
+        # deck axis in tower-local coords (unit, pointing out of the tower along the deck from this end) and the end point
+        A = math.radians(fr['a'])
+        def loc(x, z):
+            dx, dz = x - fr['cx'], z - fr['cz']; return (dx * math.cos(A) + dz * math.sin(A), -dx * math.sin(A) + dz * math.cos(A))
+        e0 = loc(*a_); e1 = loc(*b_); L = math.dist(e0, e1); t_ = ((e1[0] - e0[0]) / L, (e1[1] - e0[1]) / L)
+        ax_ = 0 if abs(t_[0]) > abs(t_[1]) else 1; sg = 1 if t_[ax_] > 0 else -1; half = dk['w'] / 2
+        def rect(s0, s1, hw):
+            lo, hi = sorted((e0[ax_] + sg * s0, e0[ax_] + sg * s1)); c = e0[1 - ax_]
+            return [lo, c - hw, hi, c + hw] if ax_ == 0 else [c - hw, lo, c + hw, hi]
+        deck_open.append(rect(-DECK_INSIDE, DECK_REACH, half - 0.6))
+        deck_cuts.append({'id': f'deck{di}', 'rect': [cm(x) for x in rect(-0.8, 0.8, half - 0.4)], 'y0': round(dk['y'] + 0.05, 3), 'y1': round(dk['y'] + 2.6, 3)})
     cuts = [
         {'id': 'main', 'rect': [cm(x) for x in clip_cut(ms, slab, core_open, STAIR_CUT_INSET)], 'y0': 0.3, 'y1': ROOF_Y + 0.2},
         {'id': 'emg', 'rect': [cm(x) for x in clip_cut(shaft_rect(stairs[1 - main]), slab, core_open, STAIR_CUT_INSET)], 'y0': TYP0 - 0.4, 'y1': ROOF_Y + 0.2},
         {'id': 'lobby', 'rect': lobby_cm, 'y0': 0.3, 'y1': LOBBY_TOP + 0.05},
     ]
+    cuts += deck_cuts
     for cid, r, span in EXTRA_CUTS.get(tid, ()):
-        y0, y1 = (TYP0 - 0.4, ROOF_Y + 0.2) if span == 'typ' else (CONN_Y - 0.3, UP0 - SLAB - 0.05)
+        y0, y1 = span if isinstance(span, tuple) else (TYP0 - 0.4, ROOF_Y + 0.2) if span == 'typ' else (CONN_Y - 0.3, UP0 - SLAB - 0.05)
         cuts.append({'id': cid, 'rect': [cm(x) for x in r], 'y0': round(y0, 3), 'y1': round(y1, 3)})
     if ent_p:
         for li, leg in enumerate(ent_p.get('legs') or [{'rect': ent_p['rect']}]):
             cuts.append({'id': 'entry' if li == 0 else f'entry{li + 1}', 'rect': leg['rect'], 'y0': 0.3, 'y1': PASS_TOP + 0.05})
     for kind, pl in (('typ', typ), ('conn', conn)):
         pl['glb'] = GLB_SOLIDS[tid][kind]
+    if deck_open: conn['open'] = [[cm(x) for x in r] for r in deck_open]   # floor 20 only (plan-level extra open rects)
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
@@ -732,57 +819,7 @@ for t in range(1, 8):
     np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
     np.save(f'{GEN}/_reach_{tid}.npy', R)
 
-# ---------- bridges ----------
-br = json.load(open(f'{GEN}/bridges_tris.json'))
-pts = []
-for o in br:
-    if o['mat'] != 'concrete': continue
-    T = np.array(o['tris']).reshape(-1, 3, 3)
-    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); Ln = np.linalg.norm(n, axis=1); ny = n[:, 1] / np.maximum(Ln, 1e-9)
-    cy = T[:, :, 1].mean(1); m = (ny > 0.98) & (cy > 74.0) & (cy < 74.2)
-    pts.append(T[m])
-D = np.concatenate(pts)
-# cluster deck triangles into strips by centroid connectivity (1.5 m)
-C = D[:, :, [0, 2]].mean(1)
-lab = -np.ones(len(C), int); k = 0
-for i in range(len(C)):
-    if lab[i] >= 0: continue
-    stack = [i]; lab[i] = k
-    while stack:
-        j = stack.pop()
-        near = np.where((lab < 0) & (np.hypot(*(C - C[j]).T) < 3.0))[0]
-        lab[near] = k; stack.extend(near.tolist())
-    k += 1
-decks = []
-for c in range(k):
-    P = D[lab == c][:, :, [0, 2]].reshape(-1, 2)
-    area = 0
-    for tri in D[lab == c]:
-        a, b, d = tri[:, [0, 2]]; area += abs((b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1])) / 2
-    if area < 50: continue
-    best = None
-    for ang in np.radians(np.arange(0, 180, 0.25)):
-        cth, sth = math.cos(ang), math.sin(ang)
-        q = P @ np.array([[cth, -sth], [sth, cth]])
-        ext = np.ptp(q, axis=0); ar = ext[0] * ext[1]
-        if best is None or ar < best[0]: best = (ar, ang, q.min(0), q.max(0))
-    ar, ang, mn, mx = best
-    cth, sth = math.cos(ang), math.sin(ang)
-    # long axis = x' if longer
-    L0, W0 = mx - mn
-    ctr = np.array([(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2]) @ np.array([[cth, sth], [-sth, cth]])
-    if L0 >= W0: axis = (cth, sth); L, Wd = L0, W0
-    else: axis = (-sth, cth); L, Wd = W0, L0
-    a = ctr - np.array(axis) * L / 2; b = ctr + np.array(axis) * L / 2
-    # which towers do the ends touch
-    def nearest(p):
-        return min(transform, key=lambda t: math.dist(p, transform[t]['site_center_xz']))
-    decks.append({'a': [round(a[0], 2), round(a[1], 2)], 'b': [round(b[0], 2), round(b[1], 2)], 'w': round(Wd, 2),
-                  'y': 74.08, 'fill': round(area / (L * Wd), 3), 'link': [nearest(a), nearest(b)]})
-uniq = []
-for dk in decks:
-    if not any(math.dist(dk['a'], u['a']) < 1 and math.dist(dk['b'], u['b']) < 1 for u in uniq): uniq.append(dk)
-decks = uniq
+decks = DECKS
 bj = {'v': 1, 'note': 'Connect (floor 20) bridge decks from bridges.glb up-facing concrete at y 74.08-74.10, web frame metres. Each deck is a rectangle from a to b, width w. Walkable at y; the GLB glass rails run along both long sides.', 'decks': decks}
 open(f'{OUT}/bridges.json', 'w').write(json.dumps(bj, separators=(',', ':')))
 report['bridges'] = decks

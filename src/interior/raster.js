@@ -148,7 +148,8 @@ export function doorMask(plan, g, t = 0.6) {
 
 /**
  * Collision/floor grid for one plan kind ('typ' | 'conn' | 'gnd').
- * Open area: typ/conn = slab outline + data.open rects (the GLB slab outline has the GLB stair-well notches cut out);
+ * Open area: typ/conn = slab outline + data.open rects (the GLB slab outline has the GLB stair-well notches cut out)
+ * + the plan's own optional open rects (PR-3: floor 20 sky bridge doorways);
  * gnd = data.lobby rect. Then walls, line strips (0.12 m), window strips (0.2 m), columns and lifts are WALL, on typ/conn
  * so are the GLB solids and rails within FACADE_ZONE of the floor outline (glbMask, DWG doorways kept open), and stair
  * shafts are SHAFT.
@@ -160,19 +161,20 @@ export function rasterPlan(data, kind) {
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
   const grow = (u, v) => { if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; };
   const legs = kind === 'gnd' ? entryLegs(data) : [];
+  const opens = plan.open ? data.open.concat(plan.open) : data.open;
   if (kind === 'gnd') {
     grow(lobby[0], lobby[1]); grow(lobby[2], lobby[3]);
     for (const l of legs) { const m = cmRect(l.rect); grow(m[0], m[1]); grow(m[2], m[3]); }
     if (legs.length) { const m = apronRect(legs[legs.length - 1]); grow(m[0], m[1]); grow(m[2], m[3]); }
   } else {
     for (let i = 0; i < slab.length; i += 2) grow(slab[i], slab[i + 1]);
-    for (const r of data.open) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
+    for (const r of opens) { const m = cmRect(r); grow(m[0], m[1]); grow(m[2], m[3]); }
   }
   const g = makeGrid(u0, v0, u1, v1);
   if (kind === 'gnd') fillRect(g, lobby, OPEN);
   else {
     fillPoly(g, slab, OPEN);
-    for (const r of data.open) fillRect(g, cmRect(r), OPEN);
+    for (const r of opens) fillRect(g, cmRect(r), OPEN);
   }
   const edge = blankLike(g);   // outside the floor outline
   for (let k = 0; k < g.a.length; k++) if (g.a[k] === WALL) edge.a[k] = 1;

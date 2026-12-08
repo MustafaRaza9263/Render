@@ -157,9 +157,10 @@ export class TowerInterior {
       out[n].compose(_p, _q, _s).invert();
       n++;
     }
-    for (const dk of decks) {
+    for (const [di, dk] of decks.entries()) {
       const end = dk.link.indexOf(this.id);
       if (end < 0 || n >= max) continue;
+      if (this.data.cuts.some((c) => c.id === `deck${di}`)) continue;   // the data already has this doorway (PR-3, square deck ends)
       // 1.6 m deep doorway box centred on the deck end, deck width less the rails, floor + 0.05 .. 2.6 m
       const [x, z] = end === 0 ? dk.a : dk.b;
       _p.set(x, dk.y + 1.325, z);
