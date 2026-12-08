@@ -14,7 +14,7 @@ export function interiorMaterials() {
   const D = detailMaps();
   const v2 = (k) => new THREE.Vector2(k, k);
   const paint = (p, env = 0.85) => useEnv(detail(std({ roughness: 1, metalness: 0, normalMap: D.paintN, normalScale: v2(0.2), roughnessMap: D.paintR, ...p }), { nor: 0.5, rough: 2.3 }), env);
-  const steel = (p, env = 1) => useEnv(detail(std({ metalness: 0.85, roughness: 0.42, normalMap: D.brushN, normalScale: v2(0.05), roughnessMap: D.brushR, ...p }), { nor: 0.25, rough: 0.3 }), env);
+  const steel = (p, env = 1) => useEnv(detail(std({ metalness: 0.85, roughness: 0.42, normalMap: D.brushN, normalScale: v2(0.02), roughnessMap: D.brushR, ...p }), { nor: 0.12, rough: 0.12 }), env);
   MATS = {
     wall: paint({ name: 'in_wall', color: '#e6e4df' }),
     floor: useEnv(detail(tiled(std({ name: 'in_floor', color: '#dcd9d3', roughness: 0.34, metalness: 0, map: D.speckle, roughnessMap: D.polishR }), 0.6), { map: 0.6, rough: 1.7 }), 1),

@@ -52,7 +52,7 @@ function liftMaterials() {
   const std = (p) => new THREE.MeshStandardMaterial(p);
   const D = detailMaps();
   const v2 = (k) => new THREE.Vector2(k, k);
-  const brushed = (p) => useEnv(detail(std({ normalMap: D.brushN, normalScale: v2(0.05), roughnessMap: D.brushR, ...p }), { nor: 0.25, rough: 0.3 }), 1);
+  const brushed = (p) => useEnv(detail(std({ normalMap: D.brushN, normalScale: v2(0.02), roughnessMap: D.brushR, ...p }), { nor: 0.12, rough: 0.12 }), 1);
   MATS = {
     // brushed stainless: not too metallic, or it mirrors the blue sky environment (PR-D: indoor probe + brushed grain)
     steel: brushed({ name: 'lift_steel', color: '#c3c7cb', roughness: 0.38, metalness: 0.75 }),

@@ -439,7 +439,7 @@ const WALK_FOG_IN = 0.25;
 // Indoor grade: neutral gain (the warm exterior grade tinted the plaster pink-beige), a touch of contrast, mode exposure
 // night: the fittings are warm white (about 3000 K), so the indoor night grade leans warm and a little lower
 const IN_LOOK = {
-  day: { exp: 0.92, sat: 0.97, con: 1.07, gain: [1, 1, 1] },
+  day: { exp: 0.86, sat: 0.97, con: 1.07, gain: [1, 1, 1] },  // 0.92 clipped the walls by sunlit openings
   dusk: { exp: 0.9, sat: 0.98, con: 1.06, gain: [1.02, 1, 0.97] },
   night: { exp: 0.84, sat: 1.0, con: 1.08, gain: [1.05, 1.0, 0.9] },
 };
