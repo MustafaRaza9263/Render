@@ -817,6 +817,15 @@ for t in range(1, 8):
         return bf
     for plan in (typ, conn):
         plan['lifts'] = [c[:4] + [lift_face(c, plan)] for c in plan['lifts']]
+        # PR-5: a lift between two bank neighbours (side by side, same face line, < 0.8 m apart) that both face one way takes that
+        # face (T6: the second car has no DWG door line and the flood fallback picked its back)
+        ls = plan['lifts']
+        for i, c in enumerate(ls):
+            nb = [o for j, o in enumerate(ls) if j != i and (
+                (abs(o[0] - c[0]) < 30 and abs(o[2] - c[2]) < 30 and min(abs(o[1] - c[3]), abs(c[1] - o[3])) < 80) or
+                (abs(o[1] - c[1]) < 30 and abs(o[3] - c[3]) < 30 and min(abs(o[0] - c[2]), abs(c[0] - o[2])) < 80))]
+            if len(nb) >= 2 and len({o[4] for o in nb}) == 1 and nb[0][4] != c[4]:
+                c[4] = nb[0][4]
     # debug/test spawn on residential floors: reachable corridor cell nearest the lifts with 0.5 m clearance
     from scipy.ndimage import distance_transform_edt
     clear = distance_transform_edt(A2 == 0) * CELL
@@ -927,6 +936,44 @@ for t in range(1, 8):
     conn['leaves'] = door_leaves(conn, slab, core_open + (deck_open or []), stairs, conn['lifts'], extra_d['conn'], conn_d['door_entries_ENT'])
     gnd['leaves'] = door_leaves(gnd, lobby_poly, [], [st for st in stairs if st['from'] == 'G'], gnd['lifts'], [])
     leaf_report = {k: [x[2] if x else None for x in p['leaves']] for k, p in (('typ', typ), ('conn', conn), ('gnd', gnd))}
+    # PR-5: lift cars. The shaft is the DWG lift box of the typical plan (the core runs straight through every level; the ground
+    # plan uses the same boxes), the door face is lift_face. 'cargo' where the DWG labels the box (or the nearest lift label to it)
+    # "Cargo Lift", else 'pass' ("Pass. Lift", 9'-0" x 6'-0"). Stops: every level with a plan, bottom to top (the basements and
+    # floors 1-5 join here once they are levels).
+    lbl = [x for x in typ_d.get('labels', []) if re.match(r'^(Pass|Cargo)', x.get('name', ''), re.I) and 'uv' in x]
+    def box_d(b, p): return math.hypot(max(b[0] - p[0], 0, p[0] - b[2]), max(b[1] - p[1], 0, p[1] - b[3]))
+    cars = []
+    for c in typ['lifts']:
+        b = [x / 100 for x in c[:4]]
+        src = min(typ_d['lifts'], key=lambda l: math.dist(((l['bbox'][0] + l['bbox'][2]) / 2, (l['bbox'][1] + l['bbox'][3]) / 2), ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)))
+        cargo = any('cargo' in str(x).lower() for x in src.get('labels', []))
+        if not cargo and lbl:
+            near = min(lbl, key=lambda x: box_d(b, x['uv']))
+            cargo = box_d(b, near['uv']) < 0.6 and near['name'].lower().startswith('cargo')
+        cars.append({'rect': list(c[:4]), 'face': c[4], 'kind': 'cargo' if cargo else 'pass'})
+    lift_data = {'cars': cars, 'stops': [l['n'] for l in levels() if l['plan']]}
+    # one GLB cut box per lift bank (cars side by side on one face line, < 0.8 m apart): the shafts, their side / back walls and
+    # the lobby wall in front (runtime liftspec.js FRONT_OUT 0.42, SIDE_T 0.15), from the ground lobby floor to under the roof
+    # slab; the runtime draws the shaft walls, landing doors and cars there (the GLB core fills the shafts on the upper floors)
+    bank = list(range(len(cars)))
+    def root(i):
+        while bank[i] != i: i = bank[i]
+        return i
+    for i, a in enumerate(cars):
+        for j, b in enumerate(cars):
+            if j <= i or a['face'] != b['face']: continue
+            ra, rb = a['rect'], b['rect']; ax = 0 if a['face'] < 2 else 1   # ax: the face-normal axis
+            line = abs((ra[ax] if a['face'] % 2 == 0 else ra[2 + ax]) - (rb[ax] if b['face'] % 2 == 0 else rb[2 + ax])) < 30
+            gap = max(rb[1 - ax] - ra[3 - ax], ra[1 - ax] - rb[3 - ax])
+            if line and gap < 80: bank[root(j)] = root(i)
+    for bi, r in enumerate(sorted({root(i) for i in range(len(cars))})):
+        mem = [c for i, c in enumerate(cars) if root(i) == r]
+        f = mem[0]['face']; ax = 0 if f < 2 else 1
+        bb = [min(c['rect'][0] for c in mem), min(c['rect'][1] for c in mem), max(c['rect'][2] for c in mem), max(c['rect'][3] for c in mem)]
+        bb[1 - ax] -= 15; bb[3 - ax] += 15
+        if f % 2 == 0: bb[ax] -= 42; bb[2 + ax] += 15
+        else: bb[2 + ax] += 42; bb[ax] -= 15
+        cuts.append({'id': 'lifts' if bi == 0 else f'lifts{bi + 1}', 'rect': bb, 'y0': 0.3, 'y1': round(ROOF_Y - SLAB - 0.02, 3)})
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
@@ -941,13 +988,14 @@ for t in range(1, 8):
         'spawn': spawn,
         'stairs': [{k: v for k, v in st.items() if k != 'debug'} for st in stairs],
         'cuts': cuts,
+        'lifts': lift_data,
     }
     s = json.dumps(data, separators=(',', ':'))
     open(f'{OUT}/{tid}.json', 'w').write(s)
     np.save(f'{GEN}/_gnd_{tid}.npy', np.where(Rg == 1, 2, Ag)); json.dump({'G': Gg}, open(f'{GEN}/_gnd_{tid}.json', 'w'))
     report[tid] = {'bytes': len(s), 'gnd_src': gnd_src, 'stairs': [st['debug'] | {'enter': st['enter'], 'dA': st['dA'], 'dB': st['dB'], 'id': st['id']} for st in stairs],
                    'entry': ent_p,
-        'spawn': spawn, 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins']), 'leaves': leaf_report}
+        'spawn': spawn, 'lifts': [c['kind'] for c in cars], 'door_cuts': door_cuts, 'walls': len(typ['walls']), 'lines': len(typ['lines']), 'doors': len(typ['doors']), 'wins': len(typ['wins']), 'leaves': leaf_report}
     np.save(f'{GEN}/_grid_{tid}.npy', A2); json.dump({'G': G}, open(f'{GEN}/_grid_{tid}.json', 'w'))
     np.save(f'{GEN}/_reach_{tid}.npy', R)
 
