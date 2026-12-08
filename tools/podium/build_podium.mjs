@@ -1,11 +1,14 @@
 // Walkable layers for the podium (all decks, ramps, court steps and the roof garden) from podium.glb.
 // Run from the repo root:  node tools/podium/build_podium.mjs
-// Writes public/models/seven/interior/podium.bin (format in tools/podium/FORMAT.md).
+// Writes public/models/seven/interior/podium.bin and its text twin tools/podium/podium.bin.gz.b64 (the committed copy;
+// the build decodes it, see decode_podium.mjs). Format in tools/podium/FORMAT.md.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as THREE from 'three';
 import { COMPOUND_POLY, SPAWN, TOWER_HULLS } from '../../src/data/walk_data.js';
+import { PODIUM_DOORS } from '../../src/data/podium_doors.js';
 
 const CELL = 0.25;          // plan cell (m)
 const BIN = 0.1;            // occupancy height bin (m)
@@ -22,15 +25,23 @@ const COVER = 12;           // covered when anything is within this height above
 const PAD = 0.3;            // tower cut boxes are kept clear by this margin
 const LIGHT_GRID = 6;       // fake ceiling light spacing (m)
 const GRASS = new Set(['planter_green', 'podium_court_green', 'grass']);
-// Street doors into the podium hall (web metres, axis-aligned): the GLB door leaves are drawn closed, so walk mode
-// discards them with permanent cut boxes (src/walk/podium.js PODIUM_DOORS uses the same numbers) and this tool
-// clears them from the occupancy: the 'Ambiance Events' street doors (glass at z 58.96) and two openings in the
-// louvre screen (z 45.5) between that hall and the main podium hall.
-export const DOORS = [
-  { x0: -21.4, x1: -17.8, z0: 58.6, z1: 59.3, y0: 1.15, y1: 3.7 },   // 'Ambiance Events' glass doors, south street
-  { x0: -27.2, x1: -24.6, z0: 45.0, z1: 46.1, y0: 1.15, y1: 3.7 },   // louvre screen: Ambiance hall -> main podium hall
-  { x0: -3.2, x1: -0.6, z0: 45.0, z1: 46.1, y0: 1.15, y1: 3.7 },
-];
+// Openings (src/data/podium_doors.js, shared with the runtime cut boxes): the GLB draws door leaves and walls there,
+// so this tool clears them from the occupancy, and where a door has a `floor` it lays a walkable threshold at that
+// height across the wall (the hall slab does not always run under a wall).
+export const DOORS = PODIUM_DOORS;
+/** Cells of the plan grid inside door d: [cell index, ...] for cell centres inside the oriented box. */
+function doorCells(d, x0, z0, nx, nz) {
+  const c = Math.cos(d.a || 0), s = Math.sin(d.a || 0), r = Math.hypot(d.w, d.d) / 2 + CELL;
+  const out = [];
+  for (let iz = Math.floor((d.z - r - z0) / CELL); iz <= Math.floor((d.z + r - z0) / CELL); iz++)
+    for (let ix = Math.floor((d.x - r - x0) / CELL); ix <= Math.floor((d.x + r - x0) / CELL); ix++) {
+      if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) continue;
+      const dx = x0 + (ix + 0.5) * CELL - d.x, dz = z0 + (iz + 0.5) * CELL - d.z;
+      const u = dx * c - dz * s, v = dx * s + dz * c;   // local x = (cos a, -sin a), local z = (sin a, cos a)
+      if (Math.abs(u) <= d.w / 2 && Math.abs(v) <= d.d / 2 + CELL / 2) out.push(iz * nx + ix);
+    }
+  return out;
+}
 const TOWER_Y = 26;         // above this the tower plan hulls are solid (the tower GLBs are not in podium.glb)
 
 const root = new URL('../../', import.meta.url);
@@ -135,9 +146,10 @@ async function main() {
   }
   console.log(`surface samples ${surf.length / 3}`);
   for (const d of DOORS) {
-    for (let iz = Math.floor((d.z0 - z0) / CELL); iz <= Math.floor((d.z1 - z0) / CELL); iz++)
-      for (let ix = Math.floor((d.x0 - x0) / CELL); ix <= Math.floor((d.x1 - x0) / CELL); ix++)
-        for (let b = Math.floor((d.y0 - Y0) / BIN); b <= Math.floor((d.y1 - Y0) / BIN); b++) occ[(iz * nx + ix) * NB + b] = 0;
+    for (const cell of doorCells(d, x0, z0, nx, nz)) {
+      for (let b = Math.floor((d.y0 - Y0) / BIN); b <= Math.floor((d.y1 - Y0) / BIN); b++) occ[cell * NB + b] = 0;
+      if (d.floor !== undefined) surf.push(cell, d.floor, 0);
+    }
   }
 
   // 3. layers per cell: merged surfaces with their head room
@@ -237,6 +249,7 @@ async function main() {
   for (let i = 0; i < nl; i++) { out.writeInt16LE(H[i], off2 + i * 2); out[off3 + i] = Cl[i]; out[off4 + i] = F[i]; }
   for (let i = 0; i < lights.length; i++) out.writeFloatLE(lights[i], off6 + i * 4);
   writeFileSync(new URL('public/models/seven/interior/podium.bin', root), out);
+  writeFileSync(new URL('tools/podium/podium.bin.gz.b64', root), gzipSync(out, { level: 9 }).toString('base64').replace(/.{1,100}/g, '$&\n'));
   const hist = {};
   for (const h of H) { const k = Math.round(h / 100); hist[k] = (hist[k] || 0) + 1; }
   console.log(`layers ${nl}, lights ${nL}, bytes ${out.length}`, JSON.stringify(hist));
