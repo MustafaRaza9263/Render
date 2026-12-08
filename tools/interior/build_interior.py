@@ -6,6 +6,8 @@ Inputs (on the box, not in the repo):
   /workspace/seven/structure_spec.json   (GLB slab outlines in the same u,v frame)
   repo public/models/seven/transform.json (site centre/angle per tower, web frame)
   repo src/data/walk_grid.js              (ground walk grid, for the street entrance passage)
+  repo public/models/seven/interior/podium.bin  (podium walk layers from tools/podium/build_podium.mjs; the podium
+                                          ground hall counts as street for the entrance passage, so run that tool first)
   bridges_tris.json                       (decoded bridges.glb triangles, web frame)
 Outputs: public/models/seven/interior/T1..T7.json and bridges.json (integer centimetres).
 """
@@ -282,7 +284,31 @@ def _reach_ground():
                 R[a, b] = True; q.append((a, b))
     return R
 GR = _reach_ground()
+def _podium():
+    import struct
+    p = f'{REPO}/public/models/seven/interior/podium.bin'
+    if not os.path.exists(p): return None
+    b = open(p, 'rb').read()
+    _, x0, z0, cell, nx, nz, nl, _ = struct.unpack('<Ifffiiii', b[:32])
+    cnt = np.frombuffer(b, np.uint8, nx * nz, 32)
+    o = 32 + nx * nz; o += o & 1
+    H = np.frombuffer(b, np.int16, nl, o) / 100.0
+    C = np.frombuffer(b, np.uint8, nl, o + 2 * nl) / 100.0
+    start = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
+    return dict(x0=x0, z0=z0, cell=cell, nx=nx, nz=nz, cnt=cnt, start=start, H=H, C=C)
+POD = _podium()
+def podium_h(x, z):
+    """Podium layer at ground level (|h - G_Y| < 0.65, standing head room) under (x, z), or None."""
+    if POD is None: return None
+    ix = int((x - POD['x0']) / POD['cell']); iz = int((z - POD['z0']) / POD['cell'])
+    if ix < 0 or iz < 0 or ix >= POD['nx'] or iz >= POD['nz']: return None
+    c = iz * POD['nx'] + ix
+    for i in range(POD['start'][c], POD['start'][c] + POD['cnt'][c]):
+        if abs(POD['H'][i] - G_Y) < 0.65 and POD['C'][i] >= 1.9: return float(POD['H'][i])
+    return None
 def ground_h(x, z):
+    h = podium_h(x, z)
+    if h is not None: return h
     ix = int((x - gx0) / gcell); iz = int((z - gz0) / gcell)
     if ix < 0 or iz < 0 or ix >= gnx or iz >= gnz: return None
     if not GR[iz, ix]: return None
@@ -306,16 +332,20 @@ def entrance(fr, lobby, avoid):
                 inner = start - sgn * 0.35
                 pts_in = [((inner, c + f) if ax == 0 else (c + f, inner)) for f in (-0.9, 0, 0.9)]
                 if avoid and not all(avoid(*p) for p in pts_in): continue
-                for k in range(1, 400):
-                    d = k * 0.25
-                    pos = start + sgn * d
+                def street_at(pos):
                     hs = []
                     for f in (-PASS_W / 2 + 0.3, 0, PASS_W / 2 - 0.3):
                         u, v = (pos, c + f) if ax == 0 else (c + f, pos)
                         x, z = to_web(fr, u, v)
                         h = ground_h(x, z)
                         if h is not None and abs(h - G_Y) < 0.65: hs.append(h)
-                    if len(hs) == 3:
+                    return hs
+                for k in range(1, 400):
+                    d = k * 0.25
+                    pos = start + sgn * d
+                    hs = street_at(pos)
+                    # the hand-over apron (0.5 m past the outer end, 1 m further out) and a body width beyond it must be street too
+                    if len(hs) == 3 and all(len(street_at(pos + sgn * e)) == 3 for e in (0.5, 1.0, 1.25, 1.5, 1.75)):
                         L = d + 1.0  # run 1 m into the street so the hand-over cell is solidly walkable
                         if best is None or L < best[0]:
                             best = (L, ax, sgn, c, start, round(float(np.median(hs)), 2))
