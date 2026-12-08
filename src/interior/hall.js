@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CELL, OPEN, WALL, SHAFT, PASSAGE, blankLike, cmPts, cmRect, fillPoly, plansStairs, rectPts, segPts, shaftRect as stairShaft } from './raster.js';
+import { CELL, OPEN, WALL, SHAFT, PASSAGE, gIndex, blankLike, cmPts, cmRect, fillPoly, plansStairs, rectPts, segPts, shaftRect as stairShaft } from './raster.js';
 import { liftSpecs, liftRect, liftPlan, shaftRect as liftShaft, FRONT_OUT, DOOR_H } from './liftspec.js';
 
 // PR-6 hallway finishes and the physical signs' positions, for one plan (tower-local metres, y = 0 at the finished floor).
@@ -531,7 +531,7 @@ export function buildHall(data, kind, grid, hall, H, drawnPolys, drawnDoors, dec
   // ---- ground: tower name at the street entrance (over the passage mouth) and in the lobby ----
   if (gnd && data.entry) {
     const legs = data.entry.legs || [{ rect: data.entry.rect, ax: data.entry.ax, dir: data.entry.dir }];
-    const y0 = data.levels[0].y, ptop = data.consts.passTop - y0;
+    const y0 = data.levels[gIndex(data)].y, ptop = data.consts.passTop - y0;
     const out = legs[legs.length - 1], r = cmRect(out.rect), ax = out.ax, dir = out.dir;
     const endA = dir > 0 ? r[2 + ax] : r[ax];
     const c0 = r[1 - ax], c1 = r[3 - ax], cw = c1 - c0, cm = (c0 + c1) / 2;

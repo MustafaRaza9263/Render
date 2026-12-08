@@ -22,6 +22,7 @@ const pad2 = (n) => String(n).padStart(2, '0');
 /** Floor words for level n: { num: '14', two: '14', word: 'FLOOR 14' }. */
 function floorWords(n) {
   if (n === 'G') return { num: 'G', two: 'G', word: 'GROUND' };
+  if (n === 'B1' || n === 'B2') return { num: n, two: n, word: `BASEMENT ${n[1]}` };
   if (n === 20) return { num: '20', two: '20', word: 'FLOOR 20 · CONNECT' };
   return { num: String(n), two: pad2(n), word: `FLOOR ${n}` };
 }

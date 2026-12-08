@@ -4,8 +4,8 @@ import { nightLevel } from './surface.js';
 import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
-import { PASSAGE, APRON, entryLegs, apronRect, cmRect } from './raster.js';
-import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, RADIUS_IN } from './collide.js';
+import { PASSAGE, APRON, entryLegs, apronRect, cmRect, gIndex } from './raster.js';
+import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, inExit, RADIUS_IN } from './collide.js';
 import { SHAFT } from './raster.js';
 import { doorCutMatrices } from '../walk/podium.js';
 import { stairAt, stairRamp, treadAt } from './stairs.js';
@@ -417,7 +417,7 @@ export class InteriorManager {
       const h = standAt(cur, k, q.u, q.v, pos.h);
       if (h === h) { pos.x = nx; pos.z = nz; pos.h = h; return true; }
       // out through the outer end of the street passage onto the street (from the apron, or the last 0.6 m of the passage)
-      const info = k === 0 ? passageInfo(cur.data) : null;
+      const info = k === gIndex(cur.data) ? passageInfo(cur.data) : null;
       if (info) {
         const p = webToLocal(cur.data.frame, pos.x, pos.z);
         const onApron = cellVal(cur.plans.gnd.grid, p.u, p.v) === APRON;
@@ -425,6 +425,12 @@ export class InteriorManager {
           const sh = ground.standAt(nx, nz, pos.h, pos.x, pos.z);
           if (sh === sh) { this.in = null; pos.x = nx; pos.z = nz; pos.h = sh; return true; }
         }
+      }
+      // PR-E: out of a podium floor's core onto the parking deck through one of its deck exits
+      const lv = cur.data.levels[k];
+      if (lv.plan === 'pod' && inExit(cur.data, lv.n, q.u, q.v)) {
+        const sh = ground.standAt(nx, nz, pos.h, pos.x, pos.z);
+        if (sh === sh && Math.abs(sh - lv.y) < 0.3) { this.in = null; pos.x = nx; pos.z = nz; pos.h = sh; return true; }
       }
       // out of the Connect floor onto a bridge deck
       if (cur.data.levels[k].n === 20) {
@@ -446,6 +452,19 @@ export class InteriorManager {
     }
     for (const r of this.towers.values()) {
       const ti = r.ti;
+      // PR-E: on a parking deck (floors 1-5) the tower core (lobby rect) is the interior's: in only through a deck exit
+      if (ti && ti.ready && pos.h > 3 && pos.h < ti.data.consts.lobbyTop + 24) {
+        const q = webToLocal(ti.data.frame, nx, nz), Lr = cmRect(ti.data.lobby), M = 0.7;
+        if (q.u > Lr[0] - M && q.u < Lr[2] + M && q.v > Lr[1] - M && q.v < Lr[3] + M) {
+          const k = ti.levelIndexAt(pos.h), lv = ti.data.levels[k];
+          if (lv.plan === 'pod' && Math.abs(lv.y - pos.h) < 0.4) {
+            if (inExit(ti.data, lv.n, q.u, q.v)) {
+              const h = standAt(ti, k, q.u, q.v, lv.y);
+              if (h === h) { this.in = ti; pos.x = nx; pos.z = nz; pos.h = h; return true; }
+            } else if (q.u > Lr[0] && q.u < Lr[2] && q.v > Lr[1] && q.v < Lr[3]) return false;
+          }
+        }
+      }
       const info = ti ? passageInfo(ti.data) : null;
       if (!info || pos.h > 3) continue;
       const q = webToLocal(ti.data.frame, nx, nz);
@@ -459,7 +478,7 @@ export class InteriorManager {
         }
         continue;
       }
-      const h = standAt(ti, 0, q.u, q.v, pos.h);   // NaN until the body fits inside the apron; the street move below applies until then
+      const h = standAt(ti, gIndex(ti.data), q.u, q.v, pos.h);   // NaN until the body fits inside the apron; the street move below applies until then
       if (h === h) { this.in = ti; pos.x = nx; pos.z = nz; pos.h = h; return true; }
     }
     const h = ground.standAt(nx, nz, pos.h, pos.x, pos.z);
@@ -538,7 +557,8 @@ export class InteriorManager {
       return `Stairs · ${nm(L[this.stairK].n)}–${nm(L[this.stairK + 1].n)} · ${ti.name}`;
     }
     const n = L[ti.levelIndexAt(pos.h)].n;
-    const f = n === 'G' ? 'Ground' : n === 'R' ? 'Roof' : n === 20 ? 'Floor 20 · Connect' : `Floor ${n}`;
+    const pl = L[ti.levelIndexAt(pos.h)].plan;
+    const f = n === 'G' ? 'Ground' : n === 'R' ? 'Roof' : n === 20 ? 'Floor 20 · Connect' : pl === 'bas' ? `Basement ${String(n)[1]}` : pl === 'pod' ? `Floor ${n} · Parking` : `Floor ${n}`;
     return `${f} · ${ti.name}`;
   }
 

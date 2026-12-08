@@ -371,7 +371,7 @@ export class TowerLifts {
     for (let i = 0; i < L.length; i++) if (L[i].y <= c.y + 1.2) k = i;
     let t = levelTag(L[k].n);
     // between two stops that skip floors (G -> 6: floors 1-5 are not built yet) count the floors passed
-    const num = (n) => (n === 'G' ? 0 : typeof n === 'number' ? n : NaN);
+    const num = (n) => (n === 'G' ? 0 : n === 'B1' ? -1 : n === 'B2' ? -2 : typeof n === 'number' ? n : NaN);
     const a = num(L[k].n), b = L[k + 1] ? num(L[k + 1].n) : NaN;
     if (b - a > 1) {
       const m = Math.min(b - 1, a + Math.floor((c.y - L[k].y) / ((L[k + 1].y - L[k].y) / (b - a)) + 0.25));
