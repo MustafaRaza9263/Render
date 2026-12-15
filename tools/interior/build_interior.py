@@ -21,6 +21,7 @@ SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T4,T5,T6,T7').split(',')) -
 SOLID_STATS = []
 GLB_GAPS = {}
 RESTORED = {}   # id(plan) -> (CAD wall union before the restore, restored GLB-gap solids)
+WARDROBES = {}  # run 7: id(plan) -> wardrobe blocks built from trimmed fronts
 POCKETS = {}    # Phase 3 run 4: per tower, the closed pockets found and what open_pockets did   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
 
 CAD = '/workspace/cad/data'
@@ -319,7 +320,7 @@ def open_pockets(plan, glb_rects_cm, slab_poly, cores, rail_cm=()):
     separates it from the main floor; else cut a 0.9 m door (a new plan['doors'] line, so open_doorways, doorT and the
     leaves treat it like a DWG door) in the separating wall where the GLB section has an opening (no GLB solid over
     >= 0.75 m); else leave it closed (shafts, ducts). Returns a list of [action, area m2, centre u, v]."""
-    from shapely.geometry import Polygon as _P, LineString as _L, box as _b
+    from shapely.geometry import Polygon as _P, LineString as _L, box as _b, Point as _Pt
     from shapely import affinity as _af
     U_ = walls_solid.unary_union
     cad0, restored = RESTORED.get(id(plan), (None, []))
@@ -348,9 +349,29 @@ def open_pockets(plan, glb_rects_cm, slab_poly, cores, rail_cm=()):
         keep_, n_ = [], 0
         for g in walls_solid._polys(W):
             if g.area < 0.6 and walls_solid._rect_dims(g)[1] <= 0.2 and g.distance(DU) < 0.45:
-                g2 = g.difference(DU.buffer(0.7)); n_ += 1
-                keep_ += [q for q in walls_solid._polys(g2) if q.area > 0.02]
-                log.append(['trim free-standing', round(g.area, 2), round(g.centroid.x, 1), round(g.centroid.y, 1)])
+                # run 7: the piece is a wardrobe front; build the wardrobe as a 0.6 m deep full-height block backed onto the
+                # nearest wall parallel to it (within 0.8 m behind the front), ending 0.15 m clear of the door jamb; no such
+                # wall -> the piece is dropped
+                n_ += 1
+                L_, T_, rr_, ax_ = walls_solid._rect_dims(g)
+                (x0, y0), (x1, y1) = ax_; ux, uy = (x1 - x0) / L_, (y1 - y0) / L_; nx, ny = -uy, ux
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                others = U_([q for q in walls_solid._polys(W) if not q.equals(g)])
+                back = None
+                for s_ in (1, -1):
+                    for t_ in [i_ * 0.02 for i_ in range(3, 41)]:
+                        if sum(others.contains(_Pt(cx + ux * a_ * L_ * 0.35 + s_ * nx * t_, cy + uy * a_ * L_ * 0.35 + s_ * ny * t_)) for a_ in (-1, 0, 1)) >= 2:
+                            if back is None or t_ < back[1]: back = (s_, t_)
+                            break
+                if back is None:
+                    log.append(['drop free-standing', round(g.area, 2), round(g.centroid.x, 1), round(g.centroid.y, 1)]); continue
+                s_, t_ = back; ex_ = 0.02   # into the back wall
+                f_, b_ = t_ - 0.6, t_ + ex_
+                blk = _P([(x0 + s_ * nx * f_, y0 + s_ * ny * f_), (x1 + s_ * nx * f_, y1 + s_ * ny * f_), (x1 + s_ * nx * b_, y1 + s_ * ny * b_), (x0 + s_ * nx * b_, y0 + s_ * ny * b_)])
+                blk = blk.difference(DU.buffer(0.15, join_style=2))
+                keep_ += [q for q in walls_solid._polys(blk) if q.area > 0.05]
+                WARDROBES.setdefault(id(plan), []).extend([q for q in walls_solid._polys(blk) if q.area > 0.05])
+                log.append(['wardrobe block', round(blk.area, 2), round(g.centroid.x, 1), round(g.centroid.y, 1)])
             else: keep_.append(g)
         if n_: plan['walls'] = [flat(list(q.simplify(0.005).exterior.coords)[:-1]) for g in keep_ for q in walls_solid._split_holes(g) if q.area > 0.004]
     for it in range(6):
