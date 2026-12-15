@@ -218,6 +218,13 @@ export class TowerFurniture {
     return true;
   }
 
+  /** PR-8: free the merged geometries (the tower interior is disposed when the walker leaves it). */
+  dispose() {
+    for (const mesh of this.meshes) { mesh.geometry.dispose(); mesh.dispose(); mesh.removeFromParent(); }
+    this.meshes = [];
+    this.rects = [];
+  }
+
   /** True when a body of radius r at local (u, v) on level index k overlaps a large piece. */
   blocks(k, u, v, r) {
     if (!this.levels.includes(k)) return false;

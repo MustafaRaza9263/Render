@@ -17,8 +17,8 @@ import { liftLocal, inCar } from './liftspec.js';
 // tower that was dropped rebuilds without a download.
 
 export const LOAD_DIST = 40;
-const DROP_DIST = 60;
-const MAX_RESIDENT = 2;
+const MAX_RESIDENT = 2;   // evict() cap (a bridge holds two)
+const HYST = 3;          // PR-8: m, the resident outdoor interior keeps its slot until another tower is this much nearer
 const CUT_DIST = 25;
 const CHECK_S = 0.25;
 const DATA_V = 1;
@@ -171,10 +171,18 @@ export class InteriorManager {
       for (const id of TOWER_IDS) this.dist[id] = hullDistance(TOWER_HULLS[id].pts, pos.x, pos.z);
       // Only the MAX_RESIDENT nearest towers in range: on the podium 4-6 towers are within LOAD_DIST, and ensuring all
       // of them made evict() dispose a freshly built tower and rebuild it every CHECK_S (frame hitches, gate walls).
+      // PR-8: only ONE interior is built and drawn: the tower the walker is in, else the nearest within LOAD_DIST (so its
+      // entrance is ready; a resident tower keeps the slot until another is HYST m nearer), and both towers of a bridge.
       const near = TOWER_IDS.filter((id) => this.dist[id] < LOAD_DIST).sort((a, b) => this.dist[a] - this.dist[b]);
-      for (const id of near.slice(0, MAX_RESIDENT)) this.ensure(id);
-      if (this.bridge) for (const id of this.bridge.link) this.ensure(id, 0);
-      for (const [id, r] of this.towers) if (r.ti && this.dist[id] > DROP_DIST && id !== this.cutId && r.ti !== this.in && !(this.bridge && this.bridge.link.includes(id))) {
+      const keep = new Set();
+      if (this.in) keep.add(this.in.id);
+      else if (near.length) {
+        const cur = near.find((id) => this.towers.has(id));
+        keep.add(cur && this.dist[cur] <= this.dist[near[0]] + HYST ? cur : near[0]);
+      }
+      if (this.bridge) for (const id of this.bridge.link) keep.add(id);
+      for (const id of keep) this.ensure(id, this.bridge && this.bridge.link.includes(id) ? 0 : 2);
+      for (const [id, r] of this.towers) if (r.ti && !keep.has(id) && id !== this.cutId && r.ti !== this.in) {
         r.ti.dispose();
         this.towers.delete(id);
         changed = true;

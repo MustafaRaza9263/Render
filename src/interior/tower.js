@@ -119,7 +119,7 @@ export class TowerInterior {
     }
     this.ready = true;
     // PR-7: furniture trial (T2 floors 9-11), loaded after the shell so it never delays the walk-in
-    loadFurniture(this).then((f) => { if (f) { this.furn = f; this.shown = -2; } });
+    loadFurniture(this).then((f) => { if (!f) return; if (this.disposed) { f.dispose(); return; } this.furn = f; this.shown = -2; });
   }
 
   /** Index of the level the walker stands on (last level whose floor is at or below h + 0.6). */
@@ -259,6 +259,8 @@ export class TowerInterior {
     for (const mesh of this.extra) mesh.geometry.dispose();
     for (const pd of Object.values(this.doors)) pd.dispose();
     if (this.lifts) { this.lifts.dispose(); this.lifts = null; }
+    if (this.furn) { this.furn.dispose(); this.furn = null; }   // PR-8: the furniture leaked on dispose
+    this.disposed = true;
     this.doors = {};
     this.stairs = [];
     this.extra = [];
