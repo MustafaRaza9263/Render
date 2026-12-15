@@ -33,7 +33,7 @@ function build() {
 export function openLightbox(sel, map) {
   if (!el) { el = build(); wire(); }
   const tm = map.towers[sel.id];
-  st = { map, tm, id: sel.id, type: sel.type, flat: sel.flat, floor: sel.floor, s: 1, x: 0, y: 0, w0: 0, h0: 0, flip: !!(sel.flat && sel.flat.mirror), prevFocus: document.activeElement };
+  st = { map, tm, id: sel.id, type: sel.type, flat: sel.flat, floor: sel.floor, s: 1, x: 0, y: 0, w0: 0, h0: 0, flip: !!(sel.flat && sel.flat.mirror), urls: [], prevFocus: document.activeElement };
   const seg = el.querySelector('.fv-lb-seg');
   seg.innerHTML = Object.keys(tm.types).sort().map((t) => '<button type="button" role="tab" data-t="' + t + '">Type ' + t + '</button>').join('');
   seg.dataset.n = Object.keys(tm.types).length;
@@ -44,8 +44,26 @@ export function openLightbox(sel, map) {
   el.querySelector('.fv-lb-x').focus({ preventScroll: true });
 }
 
-function img(key, thumb) {
-  return assetUrl('models/seven/types/' + key + (thumb ? '-thumb' : '') + '.webp');
+// <name>.webp is tried first; when that is missing or not an image (404, SPA fallback), <name>.webp.b64 (the same bytes as
+// plain base64 text, committed instead of the binary) is fetched, decoded to a Blob and used through an object URL.
+function probe(url) {
+  return new Promise((res) => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = url; });
+}
+async function resolveImage(key, thumb) {
+  const rel = 'models/seven/types/' + key + (thumb ? '-thumb' : '') + '.webp';
+  const url = assetUrl(rel);
+  if (await probe(url)) return { url, obj: false };
+  const res = await fetch(assetUrl(rel + '.b64'));
+  if (!res.ok) throw new Error(rel + ' (' + res.status + ')');
+  const bin = atob((await res.text()).trim());
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return { url: URL.createObjectURL(new Blob([u8], { type: 'image/webp' })), obj: true };
+}
+function revokeAll() {
+  if (!st || !st.urls) return;
+  for (const u of st.urls) URL.revokeObjectURL(u);
+  st.urls = [];
 }
 
 function show() {
@@ -65,18 +83,24 @@ function show() {
   seg.style.setProperty('--i', idx);
   el.querySelector('.fv-lb-hint').textContent = 'Scroll or pinch to zoom \u00b7 drag to move \u00b7 Esc to close';
   st.seq = (st.seq || 0) + 1;
+  st.fullShown = false;
   const mySeq = st.seq;
   pan.classList.add('loading');
-  const full = new Image();
+  revokeAll();
   im.classList.toggle('flip', st.flip);
-  // thumb first (blurred), then the full image
   im.classList.add('blur');
-  im.src = img(ty.key, true);
-  full.onload = () => { if (mySeq !== st.seq) return; im.src = full.src; im.classList.remove('blur'); pan.classList.remove('loading'); fit(); };
-  full.onerror = () => { if (mySeq !== st.seq) return; el.classList.add('err'); pan.classList.remove('loading'); };
-  full.src = img(ty.key, false);
   im.onload = () => { if (mySeq === st.seq) fit(); };
   im.onerror = () => {};
+  const keep = (r) => { if (r.obj) { if (mySeq !== st.seq) URL.revokeObjectURL(r.url); else st.urls.push(r.url); } return mySeq === st.seq; };
+  // thumb first (blurred), then the full image
+  const thumbP = resolveImage(ty.key, true).then((r) => { if (keep(r) && !st.fullShown) im.src = r.url; }).catch(() => {});
+  resolveImage(ty.key, false).then((r) => {
+    if (!keep(r)) return;
+    const full = new Image();
+    full.onload = () => { if (mySeq !== st.seq) return; st.fullShown = true; im.src = r.url; im.classList.remove('blur'); pan.classList.remove('loading'); fit(); };
+    full.onerror = () => { if (mySeq !== st.seq) return; el.classList.add('err'); pan.classList.remove('loading'); };
+    full.src = r.url;
+  }).catch(() => { if (mySeq !== st.seq) return; thumbP.then(() => { if (mySeq === st.seq && !st.fullShown) { el.classList.add('err'); pan.classList.remove('loading'); } }); });
 }
 
 function stageSize() { const r = el.querySelector('.fv-lb-stage').getBoundingClientRect(); return [r.width, r.height]; }
@@ -122,6 +146,7 @@ export function closeLightbox() {
   el.style.removeProperty('--dy');
   document.body.classList.remove('fv-lb-open');
   st.seq = (st.seq || 0) + 1;
+  revokeAll();
   if (st.prevFocus && st.prevFocus.focus) { try { st.prevFocus.focus({ preventScroll: true }); } catch { /* element gone */ } }
 }
 
