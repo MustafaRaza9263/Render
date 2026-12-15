@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ensurePodiumBin } from './tools/podium/decode_podium.mjs';
@@ -14,6 +14,9 @@ function walk(dir, acc = []) {
   }
   return acc;
 }
+
+// PR-8: public files that dist ships only gzipped (net.js GZ_ONLY reads them through DecompressionStream)
+const GZ_ONLY = new Set(['models/seven/interior/podium.bin']);
 
 /** Content-hash public binaries and gzip the ones Cloudflare will not compress. */
 function assetPipeline() {
@@ -51,6 +54,9 @@ function assetPipeline() {
         const file = join(dist, rel);
         if (!existsSync(file)) continue;
         writeFileSync(file + '.gz', gzipSync(readFileSync(file), { level: 9 }));
+        // PR-8: the decoded podium.bin (5.3 MB, from tools/podium/podium.bin.gz.b64) ships only as its .gz (0.1 MB);
+        // net.js always reads it gzipped in production
+        if (GZ_ONLY.has(rel)) unlinkSync(file);
       }
     },
   };

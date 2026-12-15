@@ -44,11 +44,22 @@ async function gunzip(buf) {
 }
 
 const GZIP_REL = /\.(glb|hdr)$/i;
+// PR-8: shipped only as .gz in dist (vite.config.js GZ_ONLY): no raw fallback in production
+const GZ_ONLY = new Set(['models/seven/interior/podium.bin']);
 function wantGzip(rel) {
   return import.meta.env.PROD && typeof DecompressionStream === 'function' && (GZIP_REL.test(rel) || rel.endsWith('vegetation_instances.json') || rel.startsWith('models/seven/interior/'));
 }
 
 async function read(rel) {
+  if (import.meta.env.PROD && GZ_ONLY.has(rel)) {
+    const res = await fetch(assetUrl(rel, true));
+    if (!res.ok) throw new Error(`Failed to fetch ${rel}.gz (${res.status})`);
+    const raw = await res.arrayBuffer();
+    if (gzipMagic(raw) && typeof DecompressionStream !== 'function') throw new Error(`${rel}: this browser cannot gunzip (no DecompressionStream)`);
+    const buf = gzipMagic(raw) ? await gunzip(raw) : raw;
+    note(rel, raw.byteLength, true);
+    return buf;
+  }
   if (wantGzip(rel)) {
     try {
       const res = await fetch(assetUrl(rel, true));
