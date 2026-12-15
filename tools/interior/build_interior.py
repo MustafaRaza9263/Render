@@ -331,8 +331,9 @@ def door_thickness(plan):
             if g.distance(Point(c)) < 0.06:
                 ts.append(g.length); m = g.interpolate(0.5, normalized=True)
                 os_.append((m.x - c[0]) * n[0] + (m.y - c[1]) * n[1])
-        out.append(int(round(min(0.45, max(0.08, sum(ts) / len(ts))) * 100)) if ts else 16)
-        off.append(int(round(max(-0.2, min(0.2, sum(os_) / len(os_))) * 100)) if os_ else 0)
+        # run 3: 0.1 cm precision, so the lintel faces are flush with the wall faces (no seam above the frame)
+        out.append(round(min(0.45, max(0.08, sum(ts) / len(ts))) * 100, 1) if ts else 16)
+        off.append(round(max(-0.2, min(0.2, sum(os_) / len(os_))) * 100, 1) if os_ else 0)
     return out, off
 
 def core_rects(stairs, lifts_b, sbox=None):

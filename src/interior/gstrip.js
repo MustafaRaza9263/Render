@@ -31,6 +31,50 @@ export function stripTowerGlb(obj, data) {
     if (band[2] === 'pod') return q.u > lob[0] + 0.3 && q.u < lob[2] - 0.3 && q.v > lob[1] + 0.3 && q.v < lob[3] - 0.3;
     return inPoly(q.u, q.v) && edgeD(q.u, q.v) > STRIP_IN;
   };
+  // Run 3: in the facade band a GLB face lying within ZF (2 cm) of a parallel CAD wall face that covers it is dropped, so
+  // the two can't z-fight (the CAD solid stays). CAD wall edges per solid plan, bucketed on a 1 m grid.
+  const ZF = 0.02, edges = {};
+  for (const b of bands) {
+    if (edges[b[2]]) continue;
+    const E = new Map();
+    for (const w of data.plans[b[2]].walls) {
+      const m = w.length / 2;
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m, x0 = w[2 * i] / 100, y0 = w[2 * i + 1] / 100, x1 = w[2 * j] / 100, y1 = w[2 * j + 1] / 100;
+        const l = Math.hypot(x1 - x0, y1 - y0);
+        if (l < 0.05) continue;
+        const e = [x0, y0, (x1 - x0) / l, (y1 - y0) / l, l];
+        for (let gx = Math.floor(Math.min(x0, x1)); gx <= Math.floor(Math.max(x0, x1)); gx++)
+          for (let gy = Math.floor(Math.min(y0, y1)); gy <= Math.floor(Math.max(y0, y1)); gy++) {
+            const k = gx + ',' + gy; if (!E.has(k)) E.set(k, []); E.get(k).push(e);
+          }
+      }
+    }
+    edges[b[2]] = E;
+  }
+  const covered = (kind, P) => {   // P: three local (u, v) points of a vertical triangle
+    const mu = (P[0].u + P[1].u + P[2].u) / 3, mv = (P[0].v + P[1].v + P[2].v) / 3;
+    const list = edges[kind].get(Math.floor(mu) + ',' + Math.floor(mv));
+    if (!list) return false;
+    for (const [x0, y0, dx, dy, l] of list) {
+      let ok = true;
+      for (const q of P) {
+        const s = (q.u - x0) * dx + (q.v - y0) * dy, d = Math.abs(-(q.u - x0) * dy + (q.v - y0) * dx);
+        if (d > ZF || s < -ZF || s > l + ZF) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+  const zfight = (A, B, C) => {
+    const y = (A.y + B.y + C.y) / 3, band = bands.find((b) => y > b[0] && y < b[1]);
+    if (!band || band[2] === 'pod') return false;
+    const P = [A, B, C].map((p) => webToLocal(data.frame, p.x, p.z));
+    const mu = (P[0].u + P[1].u + P[2].u) / 3, mv = (P[0].v + P[1].v + P[2].v) / 3;
+    if (!inPoly(mu, mv) || edgeD(mu, mv) > STRIP_IN + 0.05) return false;
+    return covered(band[2], P);
+  };
+  let zf = 0;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
   let removed = 0;
   obj.updateMatrixWorld(true);
@@ -49,7 +93,9 @@ export function stripTowerGlb(obj, data) {
       e1.subVectors(b, a); e2.subVectors(c, a); e1.cross(e2);
       const len = e1.length();
       const vert = len > 1e-9 && Math.abs(e1.y / len) < 0.35;
-      if (vert && strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3)) {
+      const zfx = vert && !strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3) && zfight(a, b, c);
+      if (zfx) zf++;
+      if (vert && (zfx || strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3))) {
         cut++;
         if (!idx) { for (const k of [i1, i2]) pos.setXYZ(k, pos.getX(i0), pos.getY(i0), pos.getZ(i0)); }
         continue;
@@ -61,5 +107,6 @@ export function stripTowerGlb(obj, data) {
     if (idx) g.setIndex(keep); else pos.needsUpdate = true;
   });
   obj.userData.stripped = removed;
+  obj.userData.zfight = zf;
   return removed;
 }

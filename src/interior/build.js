@@ -406,7 +406,9 @@ export function buildPlan(data, kind, grid, decks = []) {
       const t = plan.doorT ? plan.doorT[di] / 100 : 0.16;
       const o = plan.doorO ? plan.doorO[di] / 100 : 0, L = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1;
       const ou = (-(p[3] - p[1]) / L) * o, ov = ((p[2] - p[0]) / L) * o;
-      wall.push(segBox(p[0] + ou, p[1] + ov, p[2] + ou, p[3] + ov, t, DOOR_HEAD, H));
+      // run 3: 2 cm into the jamb walls each end, so no hairline of light shows between the lintel and the wall ends
+      const eu = ((p[2] - p[0]) / L) * 0.02, ev = ((p[3] - p[1]) / L) * 0.02;
+      wall.push(segBox(p[0] + ou - eu, p[1] + ov - ev, p[2] + ou + eu, p[3] + ov + ev, t, DOOR_HEAD, H));
       doorFrame(p[0] + ou, p[1] + ov, p[2] + ou, p[3] + ov, frame, plan.doorT ? t + 0.04 : FRAME_T);
     });
   }
