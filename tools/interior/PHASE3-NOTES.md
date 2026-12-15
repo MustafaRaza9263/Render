@@ -180,3 +180,35 @@ for the strip. Only T2 has a clean pair (678587e -> c75affe, floor 7 corridor): 
 2,623,577, wall mesh 9,516 -> 13,748 triangles, strip 17,489 -> 21,869 (+4,380 z-fight faces). The other towers hung
 on the 678587e build (lod0 never appeared within the wait) and were stopped. The p3/pf_* files for the other towers are
 stale and not comparable. Rollout shots (h/p3shots.mjs, written but not run) and contact.jpg are still to do.
+
+
+## Run 6 (Dec 15): rollout shots, pocket classes, T2 furniture, perf
+
+**Shots.** h/p3shots.mjs (fixed: ev arg array; snaps starts to a valid spot after placing the walker on the level;
+STUBS=T:u:v adds a view of a trimmed piece). Output: impl/shots/phase3/rollout/ (19 png + contact.jpg, not in the repo):
+T1-T7 f7 corridor + flat, T4_G_ground, T5/T6 trim stubs (T5 -15.8,9.3 / -8.4,9.3; T6 -5.1,-10.3 / 0.8,9.8).
+In the stub shots the trimmed wardrobe fronts read as loose free-standing white panels beside the bedroom doors (they no longer
+touch anything), and the door frame head runs on past the opening. It looks wrong; it should be a wardrobe or be dropped.
+
+**Pocket classes** (floor 7, same on every typical floor; p3/q_T*.json + pock.py; labels within 1.6 m, CAD door/window lines):
+- excluded (CAD void, duct or unlabelled facade ledge under 5 m2): T1 4.4 (lift lobby window ledge), 3x3.0 (0.7 m ducts
+  by the "Open" label), 0.7; T2 2x2.0 (+-2.5,-9.3 ledges), 3x1.2 (ducts by the baths); T3 1.1, 1.1, 1.0, 0.5; T4 2.4
+  (unlabelled, 0.5 m from the Bath Room label: a ledge by the rule, check), 0.9, 0.5; T5 and T7 4x 4.4-4.8 m2 labelled "Open"
+  in the CAD (open shafts).
+- real: T2 Bath (10.2..12.7, 16.6..17.6, 2.7 m2) behind a 0.76 m CAD door; T6 2x Ser.Balcony 0.9 m2 behind a 0.76 m CAD door.
+  The door lines are there and the walls are cut (0.72 m clear), yet the runtime raster stays closed. Not found yet, not fixed.
+- unclear: T1 8.8 m2 (-0.7..2.8, -10.6..-3.1): no label, at the facade behind a row of DWG door lines with GLB mullions,
+  no door in its inner walls. Kept in the metric.
+- raster slivers: T5 1.1 (u -2.8 line), T7 0.6 (Foyer line). Kept.
+
+Reach floor 7, raw -> excluding the voids: T1 0.966 -> 0.986, T2 0.985 -> 0.995 (f10 0.980 -> 0.992), T3 0.989 -> 0.997,
+T4 0.989 -> 0.997, T5 0.970 -> 0.998, T6 0.995 -> 0.995, T7 0.971 -> 0.999.
+
+**T2 floors 9-11 furniture (7465e96).** The flat 1 fridge beside the pantry cut off the kitchen (4.1 m2) and the 0.61 m counter
+return stood in the bath door (1.8 m2). The fridge moved 0.53 m along its wall in line with the counter; the return moved to the far
+end of the run. These are FIXES keyed by type, flat and position in build_furniture.py, applied to the shipped file. A full furniture rerun on the
+current walls moves about 10 more pieces, so it was not shipped. f10 0.969 -> 0.980.
+
+**Perf (current build, floor 7 lift lobby, wait for lod0 then the strip):**
+T1 273 calls / 2.83M tris; T2 226 / 2.62M; T3 160 / 1.63M; T4 238 / 2.53M; T5 120 / 1.48M; T6 178 / 1.77M; T7 216 / 2.49M.
+Files: impl/p3/pf6_T*.json.
