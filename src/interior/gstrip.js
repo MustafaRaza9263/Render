@@ -76,7 +76,7 @@ export function stripTowerGlb(obj, data) {
   };
   let zf = 0;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
-  let removed = 0;
+  let removed = 0, pairs = 0;
   obj.updateMatrixWorld(true);
   obj.traverse((m) => {
     if (!m.isMesh || m.isInstancedMesh || !m.geometry) return;
@@ -87,15 +87,32 @@ export function stripTowerGlb(obj, data) {
     const nTri = (idx ? idx.count : pos.count) / 3;
     const keep = [];
     let cut = 0;
+    // run 7: decide per triangle, then also drop the coplanar partner that shares an edge with a dropped vertical triangle,
+    // so a GLB quad straddling the facade band (centroid test) never keeps only one half: the leftover half showed as a hard
+    // dark diagonal triangle on a column / wall (T1 lounge)
+    const tri = [], dec = new Uint8Array(nTri), nrm = new Float32Array(nTri * 3);
+    const key = (p) => Math.round(p.x * 200) + ',' + Math.round(p.y * 200) + ',' + Math.round(p.z * 200);
+    const emap = new Map();
     for (let t = 0; t < nTri; t++) {
       const i0 = idx ? idx.getX(3 * t) : 3 * t, i1 = idx ? idx.getX(3 * t + 1) : 3 * t + 1, i2 = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
+      tri.push([i0, i1, i2]);
       a.fromBufferAttribute(pos, i0).applyMatrix4(mw); b.fromBufferAttribute(pos, i1).applyMatrix4(mw); c.fromBufferAttribute(pos, i2).applyMatrix4(mw);
       e1.subVectors(b, a); e2.subVectors(c, a); e1.cross(e2);
       const len = e1.length();
       const vert = len > 1e-9 && Math.abs(e1.y / len) < 0.35;
+      if (len > 1e-9) { nrm[3 * t] = e1.x / len; nrm[3 * t + 1] = e1.y / len; nrm[3 * t + 2] = e1.z / len; }
       const zfx = vert && !strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3) && zfight(a, b, c);
       if (zfx) zf++;
-      if (vert && (zfx || strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3))) {
+      if (vert && (zfx || strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3))) dec[t] = 1;
+      if (vert) { const ks = [key(a), key(b), key(c)]; for (const [p, q] of [[0, 1], [1, 2], [2, 0]]) { const ek = ks[p] < ks[q] ? ks[p] + '|' + ks[q] : ks[q] + '|' + ks[p]; if (!emap.has(ek)) emap.set(ek, []); emap.get(ek).push(t); } }
+    }
+    for (const ts of emap.values()) {
+      if (ts.length < 2) continue;
+      for (const t of ts) if (dec[t] === 1) for (const s of ts) if (!dec[s] && nrm[3 * t] * nrm[3 * s] + nrm[3 * t + 1] * nrm[3 * s + 1] + nrm[3 * t + 2] * nrm[3 * s + 2] > 0.99) { dec[s] = 2; pairs++; }
+    }
+    for (let t = 0; t < nTri; t++) {
+      const [i0, i1, i2] = tri[t];
+      if (dec[t]) {
         cut++;
         if (!idx) { for (const k of [i1, i2]) pos.setXYZ(k, pos.getX(i0), pos.getY(i0), pos.getZ(i0)); }
         continue;
@@ -108,5 +125,6 @@ export function stripTowerGlb(obj, data) {
   });
   obj.userData.stripped = removed;
   obj.userData.zfight = zf;
+  obj.userData.stripPairs = pairs;
   return removed;
 }
