@@ -1,0 +1,200 @@
+{
+ "alpha-a": {
+  "tower": "Alpha",
+  "type": "A",
+  "beds": 2,
+  "title": "2 Bed Apartment",
+  "img": "alpha-a.webp",
+  "thumb": "alpha-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(ALPHA) 2 BED APARTMENT TYPE A.tif"
+ },
+ "alpha-b": {
+  "tower": "Alpha",
+  "type": "B",
+  "beds": 2,
+  "title": "2 Bed Apartment",
+  "img": "alpha-b.webp",
+  "thumb": "alpha-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(ALPHA) 2 BED APARTMENT TYPE B.tif"
+ },
+ "cove-a": {
+  "tower": "Cove",
+  "type": "A",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "cove-a.webp",
+  "thumb": "cove-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(COVE) 3 BED APARTMENT TYPE A.tif"
+ },
+ "cove-b": {
+  "tower": "Cove",
+  "type": "B",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "cove-b.webp",
+  "thumb": "cove-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(COVE) 3 BED APARTMENT TYPE B.tif"
+ },
+ "cove-c": {
+  "tower": "Cove",
+  "type": "C",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "cove-c.webp",
+  "thumb": "cove-c-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(COVE) 3 BED APARTMENT TYPE C.tif"
+ },
+ "elite-a": {
+  "tower": "Elite",
+  "type": "A",
+  "beds": 4,
+  "title": "4 Bed Apartment",
+  "img": "elite-a.webp",
+  "thumb": "elite-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(ELITE) 4 BED APARTMENT TYPE A.tif"
+ },
+ "elite-b": {
+  "tower": "Elite",
+  "type": "B",
+  "beds": 4,
+  "title": "4 Bed Apartment",
+  "img": "elite-b.webp",
+  "thumb": "elite-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(ELITE) 4 BED APARTMENT TYPE B.tif"
+ },
+ "harmony-a": {
+  "tower": "Harmony",
+  "type": "A",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "harmony-a.webp",
+  "thumb": "harmony-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(HARMONY) 3 BED APARTMENT TYPE A.tif"
+ },
+ "harmony-b": {
+  "tower": "Harmony",
+  "type": "B",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "harmony-b.webp",
+  "thumb": "harmony-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(HARMONY) 3 BED APARTMENT TYPE B.tif"
+ },
+ "harmony-c": {
+  "tower": "Harmony",
+  "type": "C",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "harmony-c.webp",
+  "thumb": "harmony-c-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(HARMONY) 3 BED APARTMENT TYPE C.tif"
+ },
+ "imperial-a": {
+  "tower": "Imperial",
+  "type": "A",
+  "beds": 2,
+  "title": "2 Bed Apartment",
+  "img": "imperial-a.webp",
+  "thumb": "imperial-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(IMPERIAL) 2 BED APARTMENT TYPE A.tif"
+ },
+ "imperial-b": {
+  "tower": "Imperial",
+  "type": "B",
+  "beds": 2,
+  "title": "2 Bed Apartment",
+  "img": "imperial-b.webp",
+  "thumb": "imperial-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(IMPERIAL) 2 BED APARTMENT TYPE B.jpg"
+ },
+ "nexus-a": {
+  "tower": "Nexus",
+  "type": "A",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "nexus-a.webp",
+  "thumb": "nexus-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(NEXUS) 3 BED APARTMENT TYPE A.tif"
+ },
+ "nexus-b": {
+  "tower": "Nexus",
+  "type": "B",
+  "beds": 3,
+  "title": "3 Bed Apartment",
+  "img": "nexus-b.webp",
+  "thumb": "nexus-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(NEXUS) 3 BED APARTMENT TYPE B.tif"
+ },
+ "nexus-c": {
+  "tower": "Nexus",
+  "type": "C",
+  "beds": 6,
+  "title": "6 Bed Apartment",
+  "img": "nexus-c.webp",
+  "thumb": "nexus-c-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(NEXUS) 6 BEDROOM APARTMENT TYPE C.tif"
+ },
+ "oasis-a": {
+  "tower": "Oasis",
+  "type": "A",
+  "beds": 4,
+  "title": "4 Bed Apartment",
+  "img": "oasis-a.webp",
+  "thumb": "oasis-a-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(OASIS) 4 BED APARTMENT TYPE A.tif"
+ },
+ "oasis-b": {
+  "tower": "Oasis",
+  "type": "B",
+  "beds": 4,
+  "title": "4 Bed Apartment",
+  "img": "oasis-b.webp",
+  "thumb": "oasis-b-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(OASIS) 4 BED APARTMENT TYPE B.tif"
+ },
+ "oasis-c": {
+  "tower": "Oasis",
+  "type": "C",
+  "beds": 5,
+  "title": "5 Bed Apartment",
+  "img": "oasis-c.webp",
+  "thumb": "oasis-c-thumb.webp",
+  "w": 2400,
+  "h": 1350,
+  "src": "(OASIS) 5 BED APARTMENT TYPE C.tif"
+ }
+}
