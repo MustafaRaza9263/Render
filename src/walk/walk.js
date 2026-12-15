@@ -16,7 +16,7 @@ import { HEAD, RADIUS, RADIUS_CROUCH } from './ground.js';
 import { buildOutdoorLights } from './lights.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { setInteriorEnv, setEnvScale, setNight } from '../interior/surface.js';
-import { U } from '../materials.js';
+import { U, setParkMask } from '../materials.js';
 import './walk.css';
 
 // First-person walk mode. Loaded on the first press of the Walk button.
@@ -421,6 +421,7 @@ export class WalkMode {
     this.podiumP = loadPodium()
       .then((p) => {
         this.podium = p;
+        setParkMask(p);   // phase 2: bay lines only on covered parking deck floors
         if (this.ground) this.ground.setPodium(p);
         this.podLights = buildPodiumLights(p);
         this.podLights.visible = this.owns;

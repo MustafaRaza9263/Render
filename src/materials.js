@@ -356,28 +356,71 @@ function uplightWash(mat) {
  * soffits, board marks and tie holes on vertical faces. World axes; the podium grid runs square to them.
  */
 export const PARK = { box: new THREE.Vector4(-66, -83, 100, 77), y: new THREE.Vector2(3.0, 29.6) };
+/**
+ * Phase 2: bay lines only on enclosed parking deck floors. A mask baked from podium.bin once Walk loads it
+ * (setParkMask): per deck P1-P5 (8.0 + 4.9 k m) a 0.5 m grid, 1 where the walkable layer sits on the deck level and
+ * is covered by a slab. Until then (and in the aerial views) nothing is painted.
+ */
+export const PARK_DECK0 = 8.0, PARK_DECK_STEP = 4.9, PARK_DECKS = 5;
+const PARKMASK = {
+  tex: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
+  on: { value: 0 },
+  grid: { value: new THREE.Vector4(0, 0, 1, 1) },   // x0, z0, width, depth (m)
+};
+export function setParkMask(pod) {
+  if (!pod || PARKMASK.on.value) return;
+  const R = 2;                                   // podium cells per mask cell (0.25 m -> 0.5 m)
+  const w = Math.ceil(pod.nx / R), d = Math.ceil(pod.nz / R);
+  const data = new Uint8Array(w * d * PARK_DECKS);
+  for (let iz = 0; iz < pod.nz; iz++) {
+    for (let ix = 0; ix < pod.nx; ix++) {
+      const c = iz * pod.nx + ix;
+      for (let i = pod.start[c]; i < pod.start[c + 1]; i++) {
+        if (!(pod.flags[i] & 1) || (pod.flags[i] & 2)) continue;      // covered, not planted
+        const k = Math.round((pod.h[i] - PARK_DECK0) / PARK_DECK_STEP);
+        if (k < 0 || k >= PARK_DECKS || Math.abs(pod.h[i] - (PARK_DECK0 + k * PARK_DECK_STEP)) > 0.2) continue;
+        data[(k * d + (iz / R | 0)) * w + (ix / R | 0)] = 255;
+      }
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, d * PARK_DECKS, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  PARKMASK.tex.value = tex;
+  PARKMASK.grid.value.set(pod.x0, pod.z0, w * R * pod.cell, d * R * pod.cell);
+  PARKMASK.on.value = 1;
+}
 function parkingConcrete(mat) {
   return chain(mat, 'park', (sh) => {
     sh.uniforms.uParkBox = { value: PARK.box };
     sh.uniforms.uParkY = { value: PARK.y };
+    sh.uniforms.uPkMask = PARKMASK.tex; sh.uniforms.uPkOn = PARKMASK.on; sh.uniforms.uPkGrid = PARKMASK.grid;
     worldVaryings(sh, 'vPk');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uParkBox; uniform vec2 uParkY;\nfloat gPaint;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uParkBox; uniform vec2 uParkY;\nuniform sampler2D uPkMask; uniform float uPkOn; uniform vec4 uPkGrid;\nfloat gPaint;')
       .replace('#include <color_fragment>', `#include <color_fragment>
       gPaint = 0.0;
       if (vPkW.x > uParkBox.x && vPkW.x < uParkBox.z && vPkW.z > uParkBox.y && vPkW.z < uParkBox.w && vPkW.y > uParkY.x && vPkW.y < uParkY.y) {
         vec3 P = vPkW;
         float fw = fwidth(P.x) + fwidth(P.z);
-        if (vPkN.y > 0.6) {
-          diffuseColor.rgb *= vec3(0.86, 0.87, 0.88);
+        float dk = floor((P.y - ${PARK_DECK0.toFixed(2)}) / ${PARK_DECK_STEP.toFixed(2)} + 0.5);
+        float dy = abs(P.y - (${PARK_DECK0.toFixed(2)} + dk * ${PARK_DECK_STEP.toFixed(2)}));
+        float pk = 0.0;
+        if (uPkOn > 0.5 && dk >= 0.0 && dk < ${PARK_DECKS.toFixed(1)} && dy < 0.35) {
+          vec2 uv = vec2((P.x - uPkGrid.x) / uPkGrid.z, ((P.z - uPkGrid.y) / uPkGrid.w + dk) / ${PARK_DECKS.toFixed(1)});
+          pk = smoothstep(0.45, 0.75, texture2D(uPkMask, uv).r);
+        }
+        if (vPkN.y > 0.6 && pk > 0.0) {
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.87, 0.88), pk);
           float zm = mod(P.z, 16.0), xm = mod(P.x, 2.5);
           float inRow = step(zm, 5.0) + step(11.0, zm);
           float bay = (1.0 - smoothstep(0.05, 0.05 + fw, min(xm, 2.5 - xm))) * inRow;
           float rowEnd = 1.0 - smoothstep(0.05, 0.05 + fw, min(abs(zm - 5.0), abs(zm - 11.0)));
           float dash = (1.0 - smoothstep(0.06, 0.06 + fw, abs(zm - 8.0))) * step(mod(P.x, 3.0), 1.5);
-          float white = max(bay, rowEnd);
+          float white = max(bay, rowEnd) * pk; dash *= pk;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.86, 0.84), white * 0.9);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.66, 0.16), dash * 0.9);
           gPaint = max(white, dash);
+        } else if (vPkN.y > 0.6) {
         } else if (vPkN.y < -0.6) {
           vec2 q = P.xz / vec2(1.22, 2.44);
           vec2 f = abs(fract(q) - 0.5);
