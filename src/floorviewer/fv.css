@@ -1,0 +1,25 @@
+/* Floor viewer: hover chip, plan card, type lightbox. SF-like system stack, light / dark aware. */
+:root{
+  --fv-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue","Segoe UI",system-ui,Roboto,Arial,sans-serif;
+  --fv-glass:rgba(255,255,255,.72);--fv-glass-edge:rgba(255,255,255,.55);--fv-ink:#1c1c1e;--fv-ink2:rgba(60,60,67,.62);--fv-ink3:rgba(60,60,67,.3);
+  --fv-sep:rgba(60,60,67,.14);--fv-fill:rgba(120,120,128,.14);--fv-shadow:0 24px 70px rgba(0,0,0,.28),0 4px 14px rgba(0,0,0,.12);
+  --fv-accent:#0a84ff;
+}
+@media (prefers-color-scheme:dark){:root{
+  --fv-glass:rgba(34,34,38,.7);--fv-glass-edge:rgba(255,255,255,.14);--fv-ink:#f5f5f7;--fv-ink2:rgba(235,235,245,.62);--fv-ink3:rgba(235,235,245,.3);
+  --fv-sep:rgba(255,255,255,.12);--fv-fill:rgba(118,118,128,.28);--fv-shadow:0 24px 70px rgba(0,0,0,.55),0 4px 14px rgba(0,0,0,.3);
+  --fv-accent:#0a84ff;
+}}
+
+/* ---- hover chip ---- */
+.fv-chip{
+  position:fixed;left:0;top:0;z-index:12;pointer-events:none;display:flex;align-items:center;gap:8px;
+  padding:7px 13px 7px 10px;border-radius:999px;font:600 13px/1 var(--fv-font);letter-spacing:-.01em;white-space:nowrap;
+  color:var(--fv-ink);background:var(--fv-glass);
+  -webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);
+  box-shadow:0 8px 28px rgba(0,0,0,.22),inset 0 0 0 .5px var(--fv-glass-edge);
+  opacity:0;transition:opacity .16s ease;will-change:transform;
+}
+.fv-chip.on{opacity:1}
+.fv-chip-dot{width:8px;height:8px;border-radius:50%;background:#ffd58a;box-shadow:0 0 0 3px rgba(255,200,120,.35),0 0 10px rgba(255,190,110,.9);flex:none}
+body.fv-off .fv-chip,body.walking .fv-chip{display:none}

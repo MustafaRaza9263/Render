@@ -302,6 +302,18 @@ function addLabel(name, x, y, z, side) {
   o.position.set(x, y, z);
   scene.add(o); labels.push(o);
 }
+// Floor viewer: hover a floor from outside, click to pin it and open the plan card (lazy chunk, no idle cost)
+let fvApi = null;
+function startFloorViewer() {
+  import('./floorviewer/index.js').then((m) => {
+    fvApi = m.initFloorViewer({
+      camera, scene, canvas: renderer.domElement, requestRender, towers: realApi.towers,
+      isWalking: () => !!(walk && (walk.active || walk.owns)),
+      isBusy: () => gesturing || !!tween,
+    });
+    window.__fv = fvApi;
+  }).catch((err) => console.warn('floor viewer', err));
+}
 async function build() {
   setLoad(0.05, 'Creating materials');
   await frame();
@@ -561,6 +573,7 @@ function walkHost() {
     isCityOn: () => cityVisible,
     setChromeHidden(on) {
       document.body.classList.toggle('walking', on);
+      if (fvApi) fvApi.setWalking(on);
       labelRenderer.domElement.style.display = on ? 'none' : '';
     },
   };
@@ -852,6 +865,7 @@ if (!PROCEDURAL) {
   booted = true;
   requestRender();
   if (realApi) realApi.arm();
+  if (realApi && (!SHOT || params.get('fv') === '1')) startFloorViewer();
   window.__app = { scene, camera, controls, renderer, goView, applyMode, VIEWS, procedural: PROCEDURAL, quality: Q };
   try { await hdrPromise; } catch { /* procedural sky remains until the HDRI arrives */ }
   if (realApi) {
