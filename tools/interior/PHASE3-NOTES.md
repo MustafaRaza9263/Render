@@ -34,3 +34,41 @@ Branch `walk-complete`, built on dbe6ae7.
 - Door lintels and frames are still 0.16 m deep (`segBox(..., 0.16)`) while paired walls are 0.15–0.40 m thick. A lintel thinner than its wall shows a step at the head. Next: record each door's wall thickness in the plan (e.g. `doorT`) and size the lintel and frame to it.
 - Pairing reliability, T2: every ring was thin (70 rings kept, none exploded). 54 pairs; 17.9 m left as single lines (0.115 m), mostly short returns and stubs. Towers to watch when rolling out, from AUDIT_WALLS: T5 (150 single lines on the ground sheet) and T4/T3 (the typ plan is mirrored or rotated, and the strips paired 30/67 and 32/68). The 2° / 0.40 m limits may pair a wall face with a parallel kitchen counter or shaft line 0.3–0.4 m away; check the T3/T4 kitchens first.
 - Floor 20 (conn) is not switched (outside this run's scope).
+
+
+## Run 2 (Dec 15): GLB partitions stripped, CAD solids own the T2 interior walls
+
+Commits on walk-complete: 41c262a [3a], b06e488 [3a+], 917d51e [3c], de556a9 [3c+], then this notes commit.
+
+**(a) Strip at load (src/interior/gstrip.js, main.js stripSolidGlb).** When a tower's interior data has a plan with
+`solid: 1` (generator, T2 typ + pod) and its `<id>_lod0` is in the scene, every vertical triangle (|n.y| < 0.35) of the
+non-instanced, non-glass lod0 meshes whose centroid is inside the slab outline and more than FACADE_ZONE (1.0 m) from it,
+at a height inside a solid floor (floor + 0.05 .. next floor - 0.2; pod floors only inside the lobby rect) is removed by
+rewriting the index (no new meshes, no draw calls). T2: 17,489 triangles removed. Windows and sliders (instanced), facade
+shell, slab edges, rails and conn floor 20 are untouched. build.js: on a solid plan the GLB mask that suppresses a CAD piece
+(>= 70 % covered) is cut to the FACADE_ZONE band (facadeOnly), so every interior CAD solid is drawn. The strip lasts for
+the session (an evicted interior leaves the GLB stripped; only visible through windows).
+
+**Floors 9-11 reach 0.942 (pre-existing, also at 3873ff9):** PR-7 furniture: flat 6's dining table (with its 0.35 m chair
+pad) sealed ~34 m2 of the flat. Moved 0.2 m along v (build_furniture.py FIXES, furniture_T2.json): 0.976.
+
+**(b) The 34-40 m/floor.** That audit figure is T3/T4 (self-intersecting closed WALL rings > 0.8 m dropped as hatch). T2's
+DWG has 70 closed rings, all valid and all kept in solid mode (make_valid area = buffer(0) area, none fails keep_slab;
+script impl/p3/wallm.py): nothing in extract_plan / walls_solid drops T2 walls now. What still hid CAD walls after
+walls_solid was the runtime 70 %-inside-GLB rule, now limited to the facade band. Drawn T2 typ wall mesh per floor (vertical
+face area / height): 1,762 -> 3,073 m2 = 608 -> 1,061 m of wall face, about +227 m of centreline per typical floor now drawn
+as CAD solids (includes lintels; pod/bas/gnd/conn unchanged).
+
+**(c) Door heads.** Generator door_thickness: plans.<kind>.doorT (host wall thickness, cm, probed 0.12 m past each jamb)
+and doorO (wall centre offset from the door line, cm; 49 of 87 typ door lines sit off-centre, up to 14 cm). Lintel = doorT
+thick, frame = doorT + 4 cm, both centred on the wall. hall.js trim/plaque face cap 0.2 -> 0.3 m (the 0705 plaque was buried
+in a 36 cm wall before that). T2 typ doorT: mostly 37/36 cm (corridor/party walls) and 15/16 cm; 4 clamped at 45.
+
+**(d) Checks (testA = de556a9 vs testB = 3873ff9, T2):**
+- Reach, doors open, every level: min 0.975 (floors 9-11), typ 0.991, conn 0.996, pod/bas 1.0.
+- Main stair 12 -> B2: 14/14 ok.
+- Floor 7 corridor perf: calls 239 -> 237, triangles 3,203,972 -> 3,148,185 (GLB -17.5k stripped, CAD walls +2.5k).
+- Shots: impl/shots/phase3/after2/ (4 spots + T2_f7_corridor_dusk.png), compare2.jpg (before | after2), after2/checks/
+  (f12 flat, f25 corridor, f3). No sky/void seen; the grey GLB panel in the flat shot is now the CAD wall.
+- Not proven exhaustively: GLB-only partitions (no CAD wall under them) are removed too, so a few spots can now be open plan
+  where the GLB had a wall; partial CAD/GLB overlaps inside the 1 m facade band can still z-fight.
