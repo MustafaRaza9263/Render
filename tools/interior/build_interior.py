@@ -17,9 +17,11 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import walls_solid
 # Phase 3: towers whose typ and pod (floors 1-5) walls come from walls_solid.solidify (rolled out tower by tower)
-SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T4,T5,T6').split(',')) - {''}   # T7 held back: reach 0.936 with solid walls (PHASE3-NOTES)
+SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T4,T5,T6,T7').split(',')) - {''}   # T7 held back: reach 0.936 with solid walls (PHASE3-NOTES)
 SOLID_STATS = []
-GLB_GAPS = {}   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
+GLB_GAPS = {}
+RESTORED = {}   # id(plan) -> (CAD wall union before the restore, restored GLB-gap solids)
+POCKETS = {}    # Phase 3 run 4: per tower, the closed pockets found and what open_pockets did   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
 
 CAD = '/workspace/cad/data'
 REPO = sys.argv[1] if len(sys.argv) > 1 else '/workspace/walkshell/repo-src'
@@ -301,12 +303,96 @@ def restore_glb_gaps(plan, glb_rects_cm, slab_poly):
     glb = [[x / 100 for x in r] for r in glb_rects_cm]
     pcs, clo = walls_solid.glb_gaps(walls, cols, doors, rooms, glb, slab_poly.buffer(-1.0, join_style=2), slab_poly.boundary)
     add = [d['solid'] for d in pcs if d['real']]
+    RESTORED[id(plan)] = (walls_solid.unary_union(walls), add)
     if add:
         U = walls_solid.unary_union(walls + add)
         plan['walls'] = [flat(list(q.simplify(0.005).exterior.coords)[:-1]) for g in walls_solid._polys(U) for q in walls_solid._split_holes(g) if q.area > 0.004]
     return {'pieces': len(pcs), 'restored': len(add), 'restored_m': round(sum(d['L'] for d in pcs if d['real']), 1),
             'left_m': round(sum(d['L'] for d in pcs if not d['real']), 1), 'rooms_closed': clo,
             'why': {k: sum(1 for d in pcs if d['why'] == k) for k in sorted(set(d['why'] for d in pcs))}}
+
+def open_pockets(plan, glb_rects_cm, slab_poly, cores, rail_cm=()):
+    """Phase 3 run 4: free floor (doors open, walker radius 0.25 m) that the plan walls cut off from the main floor.
+    For each pocket of at least 1 m2 (eroded) that is not a lift / stair core: drop a restored GLB-gap partition that
+    separates it from the main floor; else cut a 0.9 m door (a new plan['doors'] line, so open_doorways, doorT and the
+    leaves treat it like a DWG door) in the separating wall where the GLB section has an opening (no GLB solid over
+    >= 0.75 m); else leave it closed (shafts, ducts). Returns a list of [action, area m2, centre u, v]."""
+    from shapely.geometry import Polygon as _P, LineString as _L, box as _b
+    from shapely import affinity as _af
+    U_ = walls_solid.unary_union
+    cad0, restored = RESTORED.get(id(plan), (None, []))
+    restored = list(restored)
+    glb = U_([_b(*[x / 100 for x in r]) for r in glb_rects_cm]).buffer(0.05)
+    coreU = U_([_b(*c).buffer(0.3) for c in cores]) if cores else None
+    log = []
+    def door_rect(d):
+        a, b = (d[0] / 100, d[1] / 100), (d[2] / 100, d[3] / 100)
+        L = math.dist(a, b)
+        if L < 0.3: return None
+        ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+        r = _b(-(L / 2 - DOOR_END), -DOOR_T / 2, L / 2 - DOOR_END, DOOR_T / 2)
+        return _af.translate(_af.rotate(r, ang, origin=(0, 0)), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    blocks0 = [_b(*[x / 100 for x in c[:4]]) for c in plan['cols']] + [_b(*[x / 100 for x in l[:4]]) for l in plan['lifts']]
+    # the runtime raster also blocks on the GLB solids and rails within FACADE_ZONE (1.0 m) of the outline, except across
+    # DWG door lines (rasterPlan): balconies and terraces are reached only through a door line
+    band = slab_poly.boundary.buffer(1.0)
+    glbF = U_([_b(*[x / 100 for x in r]) for r in list(glb_rects_cm) + list(rail_cm)]).intersection(band)
+    # free-standing thin wall pieces (wardrobe fronts / screens drawn as closed WALL rings) that crowd a doorway: the walk
+    # needs 0.5 m, so a piece closer than 0.45 m to a door opening is trimmed back 0.7 m from it (T6 / T5 bedrooms)
+    drs = [r for r in (door_rect(d) for d in plan['doors']) if r is not None]
+    if drs:
+        DU = U_(drs)
+        W = U_([_P([(w[i] / 100, w[i + 1] / 100) for i in range(0, len(w), 2)]).buffer(0) for w in plan['walls']])
+        keep_, n_ = [], 0
+        for g in walls_solid._polys(W):
+            if g.area < 0.6 and walls_solid._rect_dims(g)[1] <= 0.2 and g.distance(DU) < 0.45:
+                g2 = g.difference(DU.buffer(0.7)); n_ += 1
+                keep_ += [q for q in walls_solid._polys(g2) if q.area > 0.02]
+                log.append(['trim free-standing', round(g.area, 2), round(g.centroid.x, 1), round(g.centroid.y, 1)])
+            else: keep_.append(g)
+        if n_: plan['walls'] = [flat(list(q.simplify(0.005).exterior.coords)[:-1]) for g in keep_ for q in walls_solid._split_holes(g) if q.area > 0.004]
+    for it in range(6):
+        W = U_([_P([(w[i] / 100, w[i + 1] / 100) for i in range(0, len(w), 2)]).buffer(0) for w in plan['walls']])
+        cuts = U_([r for r in (door_rect(d) for d in plan['doors']) if r is not None])
+        Wo = W.difference(cuts)
+        free = slab_poly.buffer(-0.05).difference(U_([Wo, glbF.difference(cuts)] + blocks0)).buffer(-0.25)
+        comps = sorted(walls_solid._polys(free), key=lambda g: -g.area)
+        if len(comps) < 2: break
+        main = comps[0].buffer(0.25)
+        pockets = [c for c in comps[1:] if c.area >= 1.0 and not (coreU is not None and c.intersection(coreU).area > 0.3 * c.area)]
+        todo = [p for p in pockets if not any(l_[2:] == [round(p.centroid.x, 1), round(p.centroid.y, 1)] for l_ in log)]
+        if not todo: break
+        p = todo[0]; pe = p.buffer(0.25); c = [round(p.centroid.x, 1), round(p.centroid.y, 1)]
+        area = round(pe.area, 1)
+        sep = [r for r in restored if r.distance(pe) < 0.3 and r.distance(main) < 0.3]
+        if sep:
+            r = max(sep, key=lambda r: r.area); restored.remove(r)
+            W2 = W.difference(r.difference(cad0.buffer(0.01)))
+            plan['walls'] = [flat(list(q.simplify(0.005).exterior.coords)[:-1]) for g in walls_solid._polys(W2) for q in walls_solid._split_holes(g) if q.area > 0.004]
+            log.append(['trim restored', area] + c); continue
+        S = Wo.intersection(pe.buffer(0.5)).intersection(main.buffer(0.5))
+        best = None
+        for s in walls_solid._polys(S):
+            for g in walls_solid._polys(s.difference(glb)):
+                L, T, rr, ax = walls_solid._rect_dims(g)
+                if L >= 0.75 and L > T and (best is None or L > best[0]): best = (L, rr, ax)
+        if not best:
+            # a CAD window span between the two (a balcony / terrace slider the DWG drew as a window): make it a door line
+            for w in plan['wins']:
+                ln = _L([(w[0] / 100, w[1] / 100), (w[2] / 100, w[3] / 100)])
+                if ln.length >= 0.75 and ln.distance(pe) < 0.45 and ln.distance(main) < 0.45 and (best is None or ln.length > best[0]):
+                    best = ('win', ln.length, w)
+        if best and best[0] == 'win':
+            plan['doors'].append(list(best[2][:4]))
+            log.append(['door (CAD window span)', area] + c); continue
+        if best:
+            L, rr, ax = best
+            (x0, y0), (x1, y1) = ax; ux, uy = (x1 - x0) / L, (y1 - y0) / L
+            cx, cy = rr.centroid.x, rr.centroid.y; h = min(L, 0.9) / 2
+            plan['doors'].append([cm(cx - ux * h), cm(cy - uy * h), cm(cx + ux * h), cm(cy + uy * h)])
+            log.append(['door (GLB opening)', area] + c); continue
+        log.append(['closed', area] + c)
+    return log
 
 def door_thickness(plan):
     """Phase 3: host wall thickness (cm) of each plan['doors'] line, measured across the wall just beyond each jamb
@@ -995,7 +1081,8 @@ for t in range(1, 8):
     from shapely.geometry import Polygon as _SP
     typ = extract_plan(typ_d, keep_slab, solid=tid in SOLID, outer=_SP(slab).buffer(0), core=[l['bbox'] for l in typ_d['lifts']])
     if tid in SOLID: GLB_GAPS[tid] = restore_glb_gaps(typ, GLB_SOLIDS[tid]['typ']['solid'], _SP(slab).buffer(0))
-    if tid in SOLID: print(tid, 'typ solid', SOLID_STATS[-1], 'glb gaps', GLB_GAPS.get(tid))
+    if tid in SOLID: POCKETS[tid] = open_pockets(typ, GLB_SOLIDS[tid]['typ']['solid'], _SP(slab).buffer(0), [l['bbox'] for l in typ_d['lifts']] + [s_['box'] if 'box' in s_ else s_.get('bbox') for s_ in typ_d['stairs']], GLB_SOLIDS[tid]['typ'].get('rail', []))
+    if tid in SOLID: print(tid, 'typ solid', SOLID_STATS[-1], 'glb gaps', GLB_GAPS.get(tid), 'pockets', POCKETS.get(tid))
     conn = extract_plan(conn_d, keep_slab)
     for kind, pl in (('typ', typ), ('conn', conn)):
         pl['doors'] += [list(x) for x in EXTRA_DOORS.get(tid, {}).get(kind, ())]
