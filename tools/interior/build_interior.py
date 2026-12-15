@@ -17,7 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import walls_solid
 # Phase 3: towers whose typ and pod (floors 1-5) walls come from walls_solid.solidify (rolled out tower by tower)
-SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T6').split(',')) - {''}
+SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T4,T5,T6').split(',')) - {''}   # T7 held back: reach 0.936 with solid walls (PHASE3-NOTES)
 SOLID_STATS = []
 GLB_GAPS = {}   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
 
