@@ -40,7 +40,8 @@ const vegPromise = PROCEDURAL ? null : preloadVegetation();
 // ---------------- renderer ----------------
 const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: SHOT });
 const W = () => window.innerWidth, H = () => window.innerHeight;
-const DPR_CAP = SHOT ? 1 : (Q === 'low' ? 1.25 : 1.5);
+// PR-8: pixel-ratio cap per tier (a 1.5x buffer on a 1440p / 4K screen was 5-12 MP of AO + bloom per frame)
+const DPR_CAP = SHOT ? 1 : ({ low: 1.0, med: 1.25, high: 1.5 })[Q];
 const targetDpr = () => Math.min(window.devicePixelRatio || 1, DPR_CAP);
 let dpr = targetDpr();
 renderer.setPixelRatio(dpr);
@@ -445,13 +446,13 @@ const IN_LOOK = {
 };
 const HEMI_GROUND = new THREE.Color('#a89a83'), HEMI_GROUND_WALK = new THREE.Color('#8e8c88');
 let aoWalk = null;
-/** Tight full-resolution contact AO while walking (wall / floor junctions), the wide 4 m half-res one for the aerial views. */
+/** Tight contact AO while walking (wall / floor junctions; PR-8: half resolution except on High), the wide 4 m half-res one for the aerial views. No AO on Low. */
 function setWalkAO(on) {
   if (!n8 || aoWalk === on) return;
   aoWalk = on;
   const high = Q === 'high';
   Object.assign(n8.configuration, on
-    ? { aoRadius: 0.9, distanceFalloff: 0.3, intensity: high ? 2.4 : 2.1, halfRes: false, aoSamples: high ? 16 : 10, denoiseSamples: high ? 8 : 4, denoiseRadius: 6 }
+    ? { aoRadius: 0.9, distanceFalloff: 0.3, intensity: high ? 2.4 : 2.1, halfRes: !high, aoSamples: high ? 12 : 8, denoiseSamples: high ? 6 : 4, denoiseRadius: high ? 6 : 4 }
     : { aoRadius: 4.0, distanceFalloff: 1.2, intensity: high ? 1.6 : 1.25, halfRes: !high, aoSamples: high ? 16 : 8, denoiseSamples: high ? 8 : 4, denoiseRadius: 12 });
 }
 /** mix = walk camera share (0 orbit .. 1 walking), ind = walker indoors (0 .. 1). */
