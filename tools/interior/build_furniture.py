@@ -370,6 +370,13 @@ cnt = Counter(i['t'] for i in items)
 out = dict(v=1, tower=T, plan='typ', floors=FLOORS, note='PR-7 furniture trial (tools/interior/build_furniture.py; FORMAT.md "furniture_T2.json"). Tower-local cm; a = the direction the front faces, (sin a, cos a) in (u, v).',
            counts=dict(cnt), dwg_lines=cad_used, verify=dict(wall_overlaps=len(wall_hits), piece_overlaps=cross), unplaced=[list(x) for x in unplaced], items=items)
 os.makedirs(f'{REPO}/public/models/seven/interior', exist_ok=True)
+# Phase 3: hand fixes checked with the walk reachability probe (tools/interior/p3reach.mjs): flat 6's dining table (chairs padded
+# 0.35 m) closed off ~34 m2 of flat 6 on floors 9-11; 0.2 m along v reopens it (reach 0.942 -> 0.977)
+FIXES = {('T2', 'dining', 6): dict(v=20)}
+for it in out['items']:
+    fx = FIXES.get((T, it['t'], it.get('flat')))
+    if fx:
+        for k_, dv_ in fx.items(): it[k_] += dv_
 json.dump(out, open(f'{REPO}/public/models/seven/interior/furniture_{T}.json', 'w'), separators=(',', ':'))
 print(dict(cnt), 'dwg', cad_used, 'unplaced', unplaced, file=sys.stderr)
 

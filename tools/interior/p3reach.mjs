@@ -22,7 +22,7 @@ await ev(() => {
 if (process.env.REACH_ONLY) await ev(() => { window.__REACH_ONLY = 1; });
 const R = await ev(async () => { const ti = await E.ti('T2'), d = ti.data, out = { reach: {}, stairs: [] };
   const sl = d.slab.map((x) => x / 100); let a = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < sl.length; i += 2) { a[0] = Math.min(a[0], sl[i]); a[1] = Math.min(a[1], sl[i + 1]); a[2] = Math.max(a[2], sl[i]); a[3] = Math.max(a[3], sl[i + 1]); }
-  for (const n of ['B2', 'B1', 1, 3, 5, 6, 7, 12, 19, 20, 21, 30, 35]) {
+  for (const n of (window.__LEVELS || d.levels.filter((l) => l.plan && l.plan !== 'gnd').map((l) => l.n))) {
     const k = d.levels.findIndex((l) => String(l.n) === String(n)); if (k < 0) continue;
     const plan = d.levels[k].plan; const Lr = ['gnd', 'pod', 'bas'].includes(plan) ? d.lobby.map((x) => x / 100) : a;
     const [u, v] = E.lobby(d); const w = H.l2w(d.frame, u, v); H.place(w.x, w.z, d.levels[k].y, 'T2');
@@ -36,7 +36,7 @@ const perf = await ev(async () => { const ti = await E.ti('T2'), d = ti.data, k 
   const r = __three.renderer; r.info.autoReset = false; r.info.reset(); __three.renderer.render(__three.scene, __three.camera);
   const plain = { calls: r.info.render.calls, tris: r.info.render.triangles }; r.info.autoReset = true;
   let wallTris = 0, wallMeshes = 0; ti.group.traverse((o) => { if (o.isMesh && o.geometry && /wall/i.test(o.name || '')) { wallMeshes++; const g = o.geometry; wallTris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
-  return { plain, wallMeshes, wallTris }; });
+  const lod0 = __three.scene.getObjectByName('T2_lod0'); return { plain, wallMeshes, wallTris, stripped: lod0 ? lod0.userData.stripped || 0 : null }; });
 R.perf = perf; R.errors = errors.slice(0, 5);
 fs.writeFileSync(OUTF, JSON.stringify(R, null, 1));
 console.log(JSON.stringify(R));
