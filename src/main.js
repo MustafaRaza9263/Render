@@ -344,7 +344,8 @@ async function build() {
     await realApi.firstPaint;
     setLoad(0.86, 'Landscaping');
     await plantingP;
-    for (const t of realApi.towers) addLabel(t.id, t.x, 102, t.z, t.x < 15 ? 'left' : 'right');
+    const NAMES = { T1: 'Elite', T2: 'Oasis', T3: 'Imperial', T4: 'Alpha', T5: 'Harmony', T6: 'Cove', T7: 'Nexus' };
+    for (const t of realApi.towers) addLabel(NAMES[t.id] || t.id, t.x, 102, t.z, t.x < 15 ? 'left' : 'right');
     const sub = document.querySelector('#ui .title small');
     if (sub) sub.textContent = 'Real exterior · 7 towers · podium · sky-bridges';
   }
