@@ -164,7 +164,7 @@ export function initFloorViewer(host) {
 
   let raf = 0, lastX = 0, lastY = 0;
   function onMove(e) {
-    if (e.pointerType === 'touch' || !state.map || state.walking || !state.enabled || host.isBusy()) return;
+    if (e.pointerType === 'touch' || !state.map || state.walking || !state.enabled || host.isBusy() || document.body.classList.contains('fv-lb-open')) return;
     if (e.buttons) return;
     lastX = e.clientX; lastY = e.clientY;
     if (raf) return;
@@ -180,7 +180,7 @@ export function initFloorViewer(host) {
   });
   canvas.addEventListener('pointerup', (e) => {
     const d = down; down = null;
-    if (!d || d.id !== e.pointerId || !state.map || state.walking || !state.enabled) return;
+    if (!d || d.id !== e.pointerId || !state.map || state.walking || !state.enabled || document.body.classList.contains('fv-lb-open')) return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > TAP_PX || performance.now() - d.t > TAP_MS || e.button > 0) return;
     const sel = pick(e.clientX, e.clientY);
     if (sel) pin(sel); 
