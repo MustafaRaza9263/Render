@@ -402,9 +402,12 @@ export function buildPlan(data, kind, grid, decks = []) {
       if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) return;
       drawnDoors[di] = true;
       // Phase 3: the lintel is as thick as the host wall (plan.doorT, cm), the frame 2 cm proud of it each side
+      // and centred on the wall (plan.doorO, cm along the door line's left normal: DWG door lines often sit on one face)
       const t = plan.doorT ? plan.doorT[di] / 100 : 0.16;
-      wall.push(segBox(p[0], p[1], p[2], p[3], t, DOOR_HEAD, H));
-      doorFrame(p[0], p[1], p[2], p[3], frame, plan.doorT ? t + 0.04 : FRAME_T);
+      const o = plan.doorO ? plan.doorO[di] / 100 : 0, L = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1;
+      const ou = (-(p[3] - p[1]) / L) * o, ov = ((p[2] - p[0]) / L) * o;
+      wall.push(segBox(p[0] + ou, p[1] + ov, p[2] + ou, p[3] + ov, t, DOOR_HEAD, H));
+      doorFrame(p[0] + ou, p[1] + ov, p[2] + ou, p[3] + ov, frame, plan.doorT ? t + 0.04 : FRAME_T);
     });
   }
   const floor = [];

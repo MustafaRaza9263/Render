@@ -389,7 +389,9 @@ export function buildHall(data, kind, grid, hall, H, drawnPolys, drawnDoors, dec
       const isEntryOut = type === 'entry' && flatNo.has(di) && n[0] * swing[0] + n[1] * swing[1] < 0;
       if (!isHall && !isStairFloor && !isEntryOut) continue;
       const wa = wallHalf(p[0] - t[0] * 0.12, p[1] - t[1] * 0.12, n), wb = wallHalf(p[2] + t[0] * 0.12, p[3] + t[1] * 0.12, n);
-      const face = Math.max(0.1, Math.min(wa, wb, 0.2));
+      // Phase 3: solid CAD walls run up to 0.45 m (doorT) and the door line can sit off-centre (doorO), so the trim and
+      // plaque sit on faces up to 0.3 m out (wallHalf's reach)
+      const face = Math.max(0.1, Math.min(wa, wb, 0.3));
       const o0 = face - 0.004, o1 = face + 0.018;
       const k = type === 'entry' ? C.walnut : type === 'stair' ? C.steel : C.paint;
       if (isHall) {
