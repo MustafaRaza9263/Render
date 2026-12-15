@@ -164,3 +164,19 @@ T6 0.991, T7 0.970. Below 0.97:
 
 Not done in this run: (c) wall carried over the door head and lintel dropped (the floor 12 hairline remains), and
 (d) rollout shots, contact sheet and fair before/after perf.
+
+
+## Run 5 (Dec 15): wall over the door head
+
+**(c) Done.** In open_doorways, a solid plan keeps its walls as they were before the door cuts, in `wallsHead`. At runtime,
+build.js extrudes the door-cut `walls` (also used for collision) from the floor to DOOR_HEAD and `wallsHead` from DOOR_HEAD
+to the ceiling, so the wall runs over every door as one solid. The separate lintel is gone; the frames stay (doorT/doorO).
+All seven towers were regenerated, and the typ/pod plans are unchanged apart from `wallsHead`. T7 keeps the PR-E gnd plan.
+The re-shot floor 12 door (shots/phase3/seam/chk_f12_flat_side.png) shows no hairline above the frame; the 0705 plaque
+and frame are intact (seam/T2_f7_door_reveal.png).
+
+**(d) Fair perf, incomplete.** p3reach's perf now uses the same wait in both builds: lod0 in the scene, then up to 20 s
+for the strip. Only T2 has a clean pair (678587e -> c75affe, floor 7 corridor): calls 226 -> 226, triangles 2,615,693 ->
+2,623,577, wall mesh 9,516 -> 13,748 triangles, strip 17,489 -> 21,869 (+4,380 z-fight faces). The other towers hung
+on the 678587e build (lod0 never appeared within the wait) and were stopped. The p3/pf_* files for the other towers are
+stale and not comparable. Rollout shots (h/p3shots.mjs, written but not run) and contact.jpg are still to do.
