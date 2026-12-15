@@ -197,8 +197,16 @@ export function initFloorViewer(host) {
     placeBand(pinBand, sel);
     setHover(null);
     host.requestRender();
-    if (!ui) ui = import('./plancard.js').then((m) => m.createPlanCard({ map: state.map, host, onClose: unpin, floorLabel }));
+    if (!ui) ui = import('./plancard.js').then((m) => m.createPlanCard({
+      map: state.map, onClose: unpin, floorLabel,
+      step: (id, n, dir) => { const lv = state.towers[id].levels; const k = lv.findIndex((l) => l.n === n) + dir; if (k >= 0 && k < lv.length) pin(selFor(id, lv[k].n)); },
+      openType: (t) => import('./lightbox.js').then((m2) => m2.openLightbox(t, state.map)).catch((err) => console.warn('lightbox', err)),
+    }));
     ui.then((card) => card.open(sel)).catch((err) => console.warn('plan card', err));
+  }
+  function selFor(id, n) {
+    const tw = state.towers[id]; const lv = tw.levels; const k = lv.findIndex((l) => l.n === n);
+    return { id, name: tw.name, n, y0: lv[k].y - SLAB, y1: k + 1 < lv.length ? lv[k + 1].y - SLAB : lv[k].y - SLAB + tw.m.pitch };
   }
   function unpin() {
     state.pinned = null;
@@ -227,7 +235,7 @@ export function initFloorViewer(host) {
         return [(THREEv.x + 1) / 2 * r.width + r.left, (1 - THREEv.y) / 2 * r.height + r.top];
       },
       pick: (x, y) => pick(x, y),
-      pin: (id, n) => { const tw = state.towers[id]; const k = tw.levels.findIndex((l) => l.n === n); const lv = tw.levels; pin({ id, name: tw.name, n, y0: lv[k].y - SLAB, y1: k + 1 < lv.length ? lv[k + 1].y - SLAB : lv[k].y - SLAB + tw.m.pitch }); },
+      pin: (id, n) => pin(selFor(id, n)),
     },
   };
 }
