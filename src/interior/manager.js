@@ -124,8 +124,17 @@ export class InteriorManager {
         if (data.v !== DATA_V) throw new Error(`interior ${id}: data v${data.v}, expected v${DATA_V}`);
         const ti = new TowerInterior(data, this.decks);
         this.root.add(ti.group);
+        ti.group.visible = false;   // PR-8: hidden while it builds and its shaders compile (no blocking compile mid-walk)
         await ti.build(idle);
         if (this.towers.get(id) !== rec) { ti.dispose(); return null; }
+        if (this.host.compile) {
+          ti.group.visible = true;
+          const p = this.host.compile(ti.group);   // collects the programs synchronously, then waits for the driver
+          ti.group.visible = false;
+          try { await Promise.race([p, new Promise((r) => setTimeout(r, 8000))]); } catch (e) { console.warn('interior compile', id, e); }
+          if (this.towers.get(id) !== rec) { ti.dispose(); return null; }
+        }
+        ti.group.visible = true;
         rec.ti = ti;
         this.evict();
         this.host.requestRender();

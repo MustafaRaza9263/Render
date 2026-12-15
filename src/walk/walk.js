@@ -376,6 +376,13 @@ export class WalkMode {
   eyePosition(out) { return out.set(this.pos.x, this.eyeY, this.pos.z); }
   lookQuaternion(out) { this._euler.set(this.pitch, this.yaw, 0); return out.setFromEuler(this._euler); }
 
+  /** PR-8: put the walk-only lights in the scene before enter(), so main.js can precompile the programs they need. */
+  prepare() {
+    if (!this.interior) this.interior = new InteriorManager(this.host);
+    this.interior.setVisible(true);
+    if (!this.ambient.parent) this.host.scene.add(this.ambient);
+  }
+
   enter() {
     if (this.owns || this.entering) return;
     if (!this.interior) this.interior = new InteriorManager(this.host);

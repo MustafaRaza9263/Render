@@ -39,6 +39,8 @@ const vegPromise = PROCEDURAL ? null : preloadVegetation();
 
 // ---------------- renderer ----------------
 const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: SHOT });
+// PR-8: no synchronous getProgramInfoLog after every link in production (20-30 s of the walk-entry stall headless)
+renderer.debug.checkShaderErrors = !!import.meta.env.DEV;
 const W = () => window.innerWidth, H = () => window.innerHeight;
 // PR-8: pixel-ratio cap per tier (a 1.5x buffer on a 1440p / 4K screen was 5-12 MP of AO + bloom per frame)
 const DPR_CAP = SHOT ? 1 : ({ low: 1.0, med: 1.25, high: 1.5 })[Q];
@@ -528,6 +530,8 @@ function walkHost() {
   return {
     camera, controls, scene, renderer, canvas: renderer.domElement,
     requestRender, setAutoOrbit,
+    // PR-8: compile an object's shaders off the main thread (KHR_parallel_shader_compile) before it is first drawn
+    compile: (obj) => renderer.compileAsync(obj, camera, scene),
     isCityOn: () => cityVisible,
     setChromeHidden(on) {
       document.body.classList.toggle('walking', on);
@@ -544,7 +548,33 @@ async function enterWalk() {
   catch (err) { console.error(err); walkLoading = null; return; }
   finally { btn.classList.remove('busy'); }
   tween = null;
+  if (!walkWarm) {
+    // PR-8: the walk lights (6-lamp pool, ambient) change every lit material's program: compile them all in parallel
+    // behind a veil instead of 30+ s of blocking compiles in the first walk frames (the 8 s long tasks)
+    walkWarm = true;
+    if (walk.prepare) walk.prepare();
+    await warmShaders('Preparing the walk');
+  }
   walk.enter();
+}
+let walkWarm = false, warming = false, veil = null;
+async function warmShaders(msg) {
+  if (!veil) {
+    veil = document.createElement('div');
+    veil.id = 'walk-veil';
+    Object.assign(veil.style, { position: 'fixed', inset: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(13,12,11,0.72)', color: '#e9e4da', font: '500 15px system-ui, sans-serif', letterSpacing: '0.04em', zIndex: '30', transition: 'opacity .4s' });
+    document.body.appendChild(veil);
+  }
+  veil.textContent = msg + '…';
+  veil.style.opacity = '1'; veil.style.pointerEvents = 'auto';
+  warming = true;
+  const t0 = performance.now();
+  try { await Promise.race([renderer.compileAsync(scene, camera), new Promise((r) => setTimeout(r, 25000))]); }
+  catch (err) { console.warn('precompile', err); }
+  warming = false;
+  window.__warmMs = Math.round(performance.now() - t0);
+  veil.style.opacity = '0'; veil.style.pointerEvents = 'none';
+  requestRender();
 }
 if (PROCEDURAL) { $('#btn-walk').hidden = true; $('.sheet-label.walk').hidden = true; }
 $('#btn-walk').onclick = () => { enterWalk(); };
@@ -683,7 +713,7 @@ function loop(now) {
   if (M && live) { M.water.normalMap.offset.x += dt * 0.01; M.water.normalMap.offset.y += dt * 0.006; }
   const sinceDraw = (now || performance.now()) - lastDraw;
   const steadyTraffic = cars && !moving && !ctrl && !orbit && !gesturing && !dirty;
-  if (!document.hidden && live && !(steadyTraffic && sinceDraw < FRAME_MS - 4)) {
+  if (!document.hidden && !warming && live && !(steadyTraffic && sinceDraw < FRAME_MS - 4)) {
     if (cars) { traffic.update(trafficDt); trafficDt = 0; }
     if (shadowDirty) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
     renderer.info.reset();
