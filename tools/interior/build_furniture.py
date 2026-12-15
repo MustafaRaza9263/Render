@@ -372,9 +372,12 @@ out = dict(v=1, tower=T, plan='typ', floors=FLOORS, note='PR-7 furniture trial (
 os.makedirs(f'{REPO}/public/models/seven/interior', exist_ok=True)
 # Phase 3: hand fixes checked with the walk reachability probe (tools/interior/p3reach.mjs): flat 6's dining table (chairs padded
 # 0.35 m) closed off ~34 m2 of flat 6 on floors 9-11; 0.2 m along v reopens it (reach 0.942 -> 0.977)
-FIXES = {('T2', 'dining', 6): dict(v=20)}
+# Phase 3 run 6: after the run 4 wall trims, two flat 1 pieces sealed rooms on floors 9-11 (walk probe, doors open): the fridge
+# beside the pantry left 0.14 m to pass into the kitchen (4.1 m2 cut off) -> moved 0.53 m along its wall, in line with the counter
+# run; the 0.61 m counter return stood in front of the bath door (1.8 m2) -> moved to the far end of the same run (a = 0, u + 1.6 m)
+FIXES = {('T2', 'dining', 6): dict(v=20), ('T2', 'fridge', 1, -989, -1436): dict(v=53), ('T2', 'counter', 1, -898, -484): dict(u=160, a=-90, v=1)}
 for it in out['items']:
-    fx = FIXES.get((T, it['t'], it.get('flat')))
+    fx = FIXES.get((T, it['t'], it.get('flat'), it['u'], it['v'])) or FIXES.get((T, it['t'], it.get('flat')))
     if fx:
         for k_, dv_ in fx.items(): it[k_] += dv_
 json.dump(out, open(f'{REPO}/public/models/seven/interior/furniture_{T}.json', 'w'), separators=(',', ':'))
