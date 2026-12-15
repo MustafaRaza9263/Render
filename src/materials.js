@@ -345,7 +345,8 @@ function uplightWash(mat) {
         float vert = 1.0 - smoothstep(0.3, 0.6, abs(vUpN.y));
         float y = vUpW.y - 30.4;
         float wash = step(0.0, y) * exp(-y / 11.0) * (0.75 + 0.25 * sin(vUpW.x * 0.9 + vUpW.z * 0.9));
-        totalEmissiveRadiance += vec3(1.0, 0.8, 0.58) * wash * vert * uNight * 0.32;
+        // phase 2: night only (dusk counts as night 0.65: no wall glow at dusk), weaker and less orange
+        totalEmissiveRadiance += vec3(1.0, 0.88, 0.72) * wash * vert * smoothstep(0.8, 1.0, uNight) * 0.2;
       }`);
   });
 }

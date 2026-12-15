@@ -358,7 +358,7 @@ async function build() {
 // ---------------- presets ----------------
 const MODES = {
   day: { elev: 40, az: 0, turb: 4, ray: 0.4, sun: '#fff6e8', sunI: 3.4, hemiI: 0.16, night: 0, fog: '#d8d9d4', fogD: 0.00028, grade: [1.04, 1.01, 0.96, 0.94, 1.12], env: 0.7, bgI: 2.0, skyK: 0.026, bloom: 0.15, thr: 1.55 },
-  dusk: { elev: 5, az: 292, turb: 9, ray: 2.2, sun: '#ffb27a', sunI: 2.0, hemiI: 0.1, night: 0.65, fog: '#8f8590', fogD: 0.00065, grade: [1.06, 0.99, 0.92, 1.0, 1.05], env: 0.45, bgI: 2.2, skyK: 0.1, bloom: 0.6, thr: 1.0 },
+  dusk: { elev: 5, az: 292, turb: 9, ray: 2.2, sun: '#ffc896', sunI: 1.8, hemiI: 0.16, night: 0.65, fog: '#8f8590', fogD: 0.00065, grade: [1.06, 0.99, 0.92, 1.0, 1.05], env: 0.45, bgI: 2.2, skyK: 0.1, bloom: 0.6, thr: 1.0 },
   night: { elev: -10, az: 300, turb: 2, ray: 1, sun: '#8fa8ff', sunI: 0.12, hemiI: 0.04, night: 1, fog: '#141824', fogD: 0.0008, grade: [1.0, 0.98, 0.97, 1.0, 1.04], env: 0.35, bgI: 1.0, bloom: 1.05, thr: 0.85 },
 };
 MODES.day.elev = DAY_SUN.elev;
@@ -394,7 +394,7 @@ function applyMode(name) {
   const th = THREE.MathUtils.degToRad(m.az);
   const sdir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - m.elev), th);
   setSky(name, sdir);
-  M.slab.emissive.set('#ffb070'); M.slab.emissiveIntensity = m.night * m.night * 0.1;
+  M.slab.emissiveIntensity = 0; // phase 2: walls and slabs aren't lights (dusk and night)
   const ldir = name === 'night' ? new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(50), th) : sdir.clone();
   if (name !== 'night' && m.elev < 12) ldir.y = Math.max(ldir.y, 0.12);
   sunDir.copy(ldir.normalize());
@@ -422,14 +422,12 @@ function applyMode(name) {
   M.ctxBuilding.emissiveIntensity = M.ctxBuilding2.emissiveIntensity = M.ctxBuilding3.emissiveIntensity = n * 0.45;
   M.mosque.emissiveIntensity = n * 0.1;
   if (M.lampPool) M.lampPool.opacity = n * 0.1;
-  M.fin.emissive.set('#ffcf9a'); M.fin.emissiveIntensity = n * n * 0.08;
-  M.slabWhite.emissive.set('#ffcf9a'); M.slabWhite.emissiveIntensity = n * n * 0.06;
-  M.steel.emissive.set('#ffe2b8'); M.steel.emissiveIntensity = n * n * 0.3;
+  M.fin.emissiveIntensity = 0; M.slabWhite.emissiveIntensity = 0; M.steel.emissiveIntensity = 0; // phase 2: no wall glow
   if (M.real) {
     const R = M.real;
     R.glass.emissive.set('#ffd2a8'); R.glass.emissiveIntensity = n * n * 0.06; // PR-D: lit rooms are a random subset (materials.js litWindows)
     R.water_pool.emissive.set('#7fd4ff'); R.water_pool.emissiveIntensity = 0.05 + n * 1.15;
-    R.facade_white.emissive.set('#ffcf9a'); R.facade_white.emissiveIntensity = n * n * 0.05;
+    R.facade_white.emissiveIntensity = 0; // phase 2: dusk / night walls lit only by windows, lamps and fixtures
     R.gold_logo.emissive.set('#e0b44a'); R.gold_logo.emissiveIntensity = n * 0.7; // PR-D: backlit logo / name signage
   }
   M.carLights.color.setScalar(0.6 + n * 6);
@@ -481,6 +479,7 @@ const IN_LOOK = {
   dusk: { exp: 0.9, sat: 0.98, con: 1.06, gain: [1.02, 1, 0.97] },
   night: { exp: 0.84, sat: 1.0, con: 1.08, gain: [1.05, 1.0, 0.9] },
 };
+const IN_ENV = 0.7;   // phase 2: sky-probe intensity factor fully indoors
 const HEMI_GROUND = new THREE.Color('#a89a83'), HEMI_GROUND_WALK = new THREE.Color('#8e8c88');
 let aoWalk = null;
 /** Tight contact AO while walking (wall / floor junctions; PR-8: half resolution except on High), the wide 4 m half-res one for the aerial views. No AO on Low. */
@@ -503,18 +502,15 @@ function walkLook(mix, ind) {
   bloom.luminanceMaterial.threshold = lerp(m.thr, Math.min(m.thr, 1.1), w);
   bloom.intensity = lerp(m.bloom, Math.max(m.bloom, 0.35), w);
   hemi.groundColor.copy(HEMI_GROUND).lerp(HEMI_GROUND_WALK, mix);
-  // indoors the exterior GLB faces around the walker (reveals, slab edges, cores) take the neutral room probe instead
-  // of the blue sky (same PMREM size, so no shader rebuild)
-  const env = w > 0.5 && walk && walk.envRT ? walk.envRT.texture : modeEnv;
-  if (env && scene.environment !== env) scene.environment = env;
-  // no lit-room glow on the windows right around an indoor walker (their own tower's glazing seen from inside)
-  WIN.uNear.value = w > 0.5 ? 22 : 0;
-  // PR-D: interior finishes on the GLB faces around the walker (parking decks, tower ground lobbies)
-  const it = walk && walk.interior, pk = !!(walk && walk.surf && walk.surf.covered && !(it && it.in));
-  GLBIN.uPark.value = pk ? w : 0;
-  const lob = !!(it && it.in && walk.pos && walk.pos.h < 3);
-  GLBIN.uLobby.value = lob ? w : 0;
-  if (lob) GLBIN.uLobbyY.value = walk.pos.h;
+  // phase 2: no hard one-frame env swap. The sky probe stays; indoors its intensity eases down with the same w (the
+  // interior materials carry their own room probe, surface.js), so walls keep one colour across the threshold
+  if (modeEnv && scene.environment !== modeEnv) scene.environment = modeEnv;
+  scene.environmentIntensity = m.env * lerp(1, IN_ENV, w);
+  // no lit-room glow on the windows right around an indoor walker (their own tower's glazing seen from inside), eased
+  WIN.uNear.value = 22 * w;
+  // phase 2: GLB facades are no longer re-skinned near the walker (PR-D uPark / uLobby): one look from both sides
+  GLBIN.uPark.value = 0;
+  GLBIN.uLobby.value = 0;
   setWalkAO(mix > 0.5);
 }
 let walk = null;

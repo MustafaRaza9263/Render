@@ -64,6 +64,7 @@ const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const SETTINGS_KEY = 'seven.walk.v1';
+const LIGHT_EASE = 1.0; // s, phase 2: one ease for every indoor / outdoor lighting change
 
 /**
  * Near plane that keeps the whole near rectangle inside the walker's body, so the view never pokes through a wall it
@@ -192,6 +193,7 @@ export class WalkMode {
     this.ambient.name = 'WalkAmbient';
     this.ambTarget = 0;
     this.indoorLook = 0;  // PR-D: smoothed indoor 0..1, read by main.js (fog, AO, grade, exposure)
+    this.indoorRamp = 0;  // phase 2: linear 0..1 ramp behind indoorLook
     this.outLights = null; // PR-D: lamp posts, bollards (lights.js)
     // PR-D indoor IBL: a neutral PMREM room probe for the interior materials (surface.js), made once
     const pm = new THREE.PMREMGenerator(host.renderer);
@@ -926,8 +928,10 @@ export class WalkMode {
       this.surfT = 0.25;
       this.surf = this.ground ? this.ground.surface(this.pos.x, this.pos.z, this.pos.h) : { kind: 'street', covered: false };
       const it = this.interior;
-      this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : this.surf.covered ? 1 : 0;
-      const park = !(it && (it.in || it.bridge)) && this.surf.covered;
+      // phase 2: indoor = inside a tower volume, or in a covered podium volume (a deck slab overhead), not "anything within 12 m"
+      const deck = !!this.surf.deck;
+      this.indoor = it && it.in ? 1 : it && it.bridge ? 0.5 : deck ? 1 : 0;
+      const park = !(it && (it.in || it.bridge)) && deck;
       // PR-D: the parking decks dim at night (the battens carry them) and stay cool-neutral, not warm
       // PR-D: the open Connect floor (floor 20) is too deep for the 6-light pool at night: a night fill there
       const ti = it && it.in, lv = ti && ti.ready ? ti.data.levels[ti.levelIndexAt(this.pos.h)] : null;
@@ -935,11 +939,17 @@ export class WalkMode {
       this.ambTarget = !park ? (it && (it.in || it.bridge) ? this.indoor * AMBIENT_IN * fill : 0) : AMBIENT_POD * (1 - 0.45 * U.uNight.value);
       this.ambient.color.copy(AMB_DAY).lerp(park ? AMB_PARK_NIGHT : AMB_NIGHT, U.uNight.value);
     }
-    const t = this.ambTarget, e = 1 - Math.exp(-3 * dt);
-    this.ambient.intensity += (t - this.ambient.intensity) * e;
-    if (Math.abs(t - this.ambient.intensity) < 0.005) this.ambient.intensity = t;
-    this.indoorLook += (this.indoor - this.indoorLook) * e;
-    if (Math.abs(this.indoor - this.indoorLook) < 0.005) this.indoorLook = this.indoor;
+    // phase 2: every lighting change eases over LIGHT_EASE s (smoothstep of a linear ramp), one value drives
+    // the exposure, grade, env and ambient together
+    const step = dt / LIGHT_EASE;
+    const d = this.indoor - this.indoorRamp;
+    this.indoorRamp += Math.sign(d) * Math.min(Math.abs(d), step);
+    const s = this.indoorRamp;
+    this.indoorLook = s * s * (3 - 2 * s);
+    if (this.ambFrom === undefined || this.ambGoal !== this.ambTarget) { this.ambFrom = this.ambient.intensity; this.ambGoal = this.ambTarget; this.ambK = 0; }
+    this.ambK = Math.min(1, this.ambK + step);
+    const k = this.ambK * this.ambK * (3 - 2 * this.ambK);
+    this.ambient.intensity = this.ambFrom + (this.ambGoal - this.ambFrom) * k;
   }
 
   fovTarget() {

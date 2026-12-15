@@ -140,7 +140,12 @@ export function createGround(cityOn) {
     if (!podDecides(x, z, h)) return { kind: 'street', covered: false };
     const i = podiumLayer(pod, x, z, h, 0.2, 0.2, 0);
     if (i < 0) return { kind: 'concrete', covered: false };
-    return { kind: pod.flags[i] & GRASS ? 'grass' : 'concrete', covered: (pod.flags[i] & COVERED) !== 0 };
+    // phase 2: `deck` = a real covered podium volume (ground hall, parking decks P1-P5): another walkable podium layer,
+    // i.e. a deck slab, 2.2-12 m overhead in the same cell. `covered` alone (anything within 12 m) also caught canopies.
+    const c = podiumCell(pod, x, z);
+    let deck = false;
+    if ((pod.flags[i] & COVERED) !== 0) for (let j = pod.start[c]; j < pod.start[c + 1]; j++) { const d = pod.h[j] - pod.h[i]; if (d > 2.2 && d < 12) { deck = true; break; } }
+    return { kind: pod.flags[i] & GRASS ? 'grass' : 'concrete', covered: (pod.flags[i] & COVERED) !== 0, deck };
   }
   function setCity(on) { city = !!on; }
   function setPodium(p) { pod = p; }
