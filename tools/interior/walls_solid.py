@@ -19,6 +19,7 @@ import re
 from shapely.geometry import Polygon, LineString, MultiPolygon, Point, box
 from shapely.ops import unary_union, split
 from shapely import affinity
+from shapely.validation import make_valid
 
 ANG = 2.0            # deg
 PAIR_GAP = (0.08, 0.40)
@@ -70,7 +71,8 @@ def solidify(rings, lines, outer=None, core=(), stats=None):
     solids, segs = [], []
     st.update(rings_solid=0, rings_outline=0, pairs=0, paired_m=0.0, single_m=0.0, lines_in=0)
     for r in rings:
-        P = Polygon(r).buffer(0)
+        # run 3: make_valid keeps every lobe of a self-intersecting ring (buffer(0) can drop one; T3 / T4 walls)
+        P = make_valid(Polygon(r))
         for p in _polys(P):
             if p.area < 0.005: continue
             t = 2 * p.area / max(p.length, 1e-6)

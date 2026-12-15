@@ -17,7 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import walls_solid
 # Phase 3: towers whose typ and pod (floors 1-5) walls come from walls_solid.solidify (rolled out tower by tower)
-SOLID = set(os.environ.get('SOLID_TOWERS', 'T2').split(',')) - {''}
+SOLID = set(os.environ.get('SOLID_TOWERS', 'T1,T2,T3,T6').split(',')) - {''}
 SOLID_STATS = []
 GLB_GAPS = {}   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
 
@@ -179,7 +179,8 @@ def extract_plan(d, keep=None, mirror_u=False, solid=False, outer=None, core=())
             closed = len(p) > 3 and math.dist(p[0], p[-1]) < 1e-3
             if 'poly' in w or closed:
                 pp = p[:-1] if math.dist(p[0], p[-1]) < 1e-3 else p
-                if len(pp) >= 3 and abs(poly_area(pp)) >= 0.01 and k(np.mean(pp, axis=0)): rings.append([tuple(q) for q in pp])
+                # run 3: a self-intersecting ring's signed area can cancel out; test the repaired area instead
+                if len(pp) >= 3 and walls_solid.make_valid(walls_solid.Polygon(pp)).area >= 0.01 and k(np.mean(pp, axis=0)): rings.append([tuple(q) for q in pp])
             else:
                 for a, b in zip(p[:-1], p[1:]):
                     if math.dist(a, b) >= 0.05 and k(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)): segs.append((tuple(a), tuple(b)))

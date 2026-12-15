@@ -6,6 +6,7 @@ const prE = fs.readFileSync(new URL('./prE.mjs', import.meta.url), 'utf8');
 const { browser, page, ev, errors } = await boot('http://127.0.0.1:' + PORT + '/');
 await page.evaluate(fs.readFileSync(new URL('./pr5lib.js', import.meta.url), 'utf8'));
 await page.evaluate((t) => { window.__TW = t; }, TOWER);
+if (process.env.LEVELS) await page.evaluate((l) => { window.__LEVELS = l.split(',').map((x) => (isNaN(+x) ? x : +x)); }, process.env.LEVELS);
 // reuse the PR-E helpers (E.ti, E.lobby, E.SP, E.down) verbatim
 const helpers = prE.slice(prE.indexOf('await ev(() => {'), prE.indexOf('const R = {'));
 await (new Function('ev', 'H', 'return (async () => {' + helpers + '})()'))(ev);
