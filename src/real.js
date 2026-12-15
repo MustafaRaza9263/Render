@@ -40,7 +40,9 @@ const LOD0_FETCH = 350;
 const FAR_DISTANCE = 2400;
 const CLOSE_VIEWS = new Set(['rear', 'street', 'courtyard', 'bridge']);
 
-const NO_CAST = new Set(['glass', 'balcony_glass_rail', 'water_pool', 'planter_green', 'solar']);
+// PR-8: flat ground finishes (courts, jogging track) cast nothing visible either
+const NO_CAST = new Set(['glass', 'balcony_glass_rail', 'water_pool', 'planter_green', 'solar', 'podium_court_green', 'podium_court_red', 'jogging_pink', 'gold_logo']);
+const SMALL_CAST = 1.2;   // PR-8: m, GLB pieces with a smaller bounding radius (fittings, small props) do not cast
 
 function nextFrame() {
   return new Promise((r) => requestAnimationFrame(() => r()));
@@ -76,7 +78,9 @@ function dress(root, lib) {
       _bb.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
       if (_bb.min.y > CONNECT_Y[0] && _bb.max.y < CONNECT_Y[1]) { obj.position.y += CONNECT_PLANT_LIFT; obj.updateMatrix(); }
     }
-    obj.castShadow = !proxy && !NO_CAST.has(matName);
+    let small = false;
+    if (obj.geometry && !obj.isInstancedMesh) { if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere(); small = obj.geometry.boundingSphere.radius < SMALL_CAST; }
+    obj.castShadow = !proxy && !small && !NO_CAST.has(matName);
     obj.receiveShadow = matName !== 'balcony_glass_rail';
   });
   for (const mat of doomed) mat.dispose();

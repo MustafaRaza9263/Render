@@ -352,6 +352,30 @@ const MODES = {
 MODES.day.elev = DAY_SUN.elev;
 MODES.day.az = DAY_SUN.az;
 let mode = 'day';
+// PR-8: shadow box. Orbit views: +-200 m round the compound focus. Walking: +-SHADOW_WALK m round the walker, re-centred
+// (one shadow re-render) only when the walker leaves the SHADOW_SNAP m grid cell it was centred on, never per frame.
+const SHADOW_ORBIT = 200, SHADOW_WALK = 70, SHADOW_SNAP = 12;
+const sunDir = new THREE.Vector3(0, 1, 0);
+let shadowAt = null;
+function placeSun(c = null) {
+  const R = c ? SHADOW_WALK : (PROCEDURAL ? 135 : SHADOW_ORBIT);
+  const tgt = c || focus;
+  sun.target.position.copy(tgt);
+  sun.position.copy(sunDir).multiplyScalar(450).add(tgt);
+  if (sc.right !== R) { sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.updateProjectionMatrix(); }
+  sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+}
+const _shadowC = new THREE.Vector3();
+/** Per frame: re-centre the shadow box on the walker when they cross a grid cell (or restore the orbit box). */
+function trackShadow() {
+  const on = !!(walk && walk.active && walk.pos);
+  const key = on ? `${Math.round(walk.pos.x / SHADOW_SNAP)},${Math.round(walk.pos.z / SHADOW_SNAP)},${Math.round(walk.pos.h / 30)}` : 'orbit';
+  if (key === shadowAt) return;
+  shadowAt = key;
+  if (on) placeSun(_shadowC.set(Math.round(walk.pos.x / SHADOW_SNAP) * SHADOW_SNAP, walk.pos.h, Math.round(walk.pos.z / SHADOW_SNAP) * SHADOW_SNAP));
+  else placeSun();
+  markShadows();
+}
 const focus = PROCEDURAL ? new THREE.Vector3(0, 40, 0) : new THREE.Vector3(16, 45, -6);
 function applyMode(name) {
   mode = name; const m = MODES[name];
@@ -361,8 +385,9 @@ function applyMode(name) {
   M.slab.emissive.set('#ffb070'); M.slab.emissiveIntensity = m.night * m.night * 0.1;
   const ldir = name === 'night' ? new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(50), th) : sdir.clone();
   if (name !== 'night' && m.elev < 12) ldir.y = Math.max(ldir.y, 0.12);
-  sun.position.copy(ldir.normalize().multiplyScalar(450));
-  sun.target.position.copy(focus);
+  sunDir.copy(ldir.normalize());
+  shadowAt = null;   // PR-8: placeSun() re-aims the sun (and its shadow box) for the current view
+  placeSun();
   sun.color.set(m.sun); sun.intensity = m.sunI;
   hemi.intensity = m.hemiI;
   hemi.color.set(name === 'night' ? '#30406a' : '#cfe2ff');
@@ -645,6 +670,7 @@ function loop(now) {
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
   if (viewMoving) lastMoveAt = performance.now();
+  trackShadow();
   if (realApi) { realApi.setFocus(walk && walk.active ? walkFocus() : undefined); realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit }); }
   if (shadowWait && viewMoving) {
     if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }
