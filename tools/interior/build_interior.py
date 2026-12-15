@@ -255,6 +255,8 @@ def open_doorways(plan):
     from shapely.geometry import Polygon, LineString, box
     from shapely.ops import unary_union
     from shapely import affinity
+    # run 5: solid plans keep the uncut walls for the part above the door head (runtime: one solid over every door)
+    if plan.get('solid'): plan['wallsHead'] = [list(w) for w in plan['walls']]
     rs = []
     for d in plan['doors']:
         a = (d[0] / 100, d[1] / 100); b = (d[2] / 100, d[3] / 100)

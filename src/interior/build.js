@@ -377,7 +377,16 @@ export function buildPlan(data, kind, grid, decks = []) {
     if (seen.has(key)) continue;
     seen.add(key);
     const p = cmPts(w);
-    if (drawn(p, false)) { const q = raw ? insetOnGlb(p, raw) : p; wall.push(extrude(q, 0, H)); faces.push(q); }
+    // run 5: on a plan with wallsHead the door-cut walls stop at the door head and the uncut walls carry over every door
+    // as one solid (no separate lintel, no seam above the frame)
+    const top = plan.wallsHead && H > DOOR_HEAD + 0.05 ? DOOR_HEAD : H;
+    if (drawn(p, false)) { const q = raw ? insetOnGlb(p, raw) : p; wall.push(extrude(q, 0, top)); faces.push(q); }
+  }
+  if (plan.wallsHead && H > DOOR_HEAD + 0.05) {
+    for (const w of plan.wallsHead) {
+      const p = cmPts(w);
+      if (drawn(p, false)) wall.push(extrude(raw ? insetOnGlb(p, raw) : p, DOOR_HEAD, H));
+    }
   }
   for (const l of plan.lines) {
     const p = cmPts(l);
@@ -408,7 +417,7 @@ export function buildPlan(data, kind, grid, decks = []) {
       const ou = (-(p[3] - p[1]) / L) * o, ov = ((p[2] - p[0]) / L) * o;
       // run 3: 2 cm into the jamb walls each end, so no hairline of light shows between the lintel and the wall ends
       const eu = ((p[2] - p[0]) / L) * 0.02, ev = ((p[3] - p[1]) / L) * 0.02;
-      wall.push(segBox(p[0] + ou - eu, p[1] + ov - ev, p[2] + ou + eu, p[3] + ov + ev, t, DOOR_HEAD, H));
+      if (!plan.wallsHead) wall.push(segBox(p[0] + ou - eu, p[1] + ov - ev, p[2] + ou + eu, p[3] + ov + ev, t, DOOR_HEAD, H));
       doorFrame(p[0] + ou, p[1] + ov, p[2] + ou, p[3] + ov, frame, plan.doorT ? t + 0.04 : FRAME_T);
     });
   }
