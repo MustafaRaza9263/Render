@@ -241,6 +241,10 @@ export class WalkMode {
           <input type="range" data-set="speed" min="0.75" max="1.5" step="0.05"></label>
         <button type="button" class="wk-switch" data-set="bob" role="switch" aria-checked="true">Head bob</button>
         <button type="button" class="wk-switch" data-set="steps" role="switch" aria-checked="true">Footsteps</button>
+        <div class="wk-row wk-qrow"><span>Graphics <output data-out="q"></output></span>
+          <div class="wk-seg" role="radiogroup" aria-label="Graphics quality">
+            <button type="button" role="radio" data-q="auto">Auto</button><button type="button" role="radio" data-q="low">Low</button><button type="button" role="radio" data-q="med">Medium</button><button type="button" role="radio" data-q="high">High</button>
+          </div></div>
       </div>
       <div class="wk-pause" role="dialog" aria-label="Paused" aria-hidden="true" hidden>
         <div class="wk-pause-card">
@@ -325,7 +329,22 @@ export class WalkMode {
       bob.setAttribute('aria-checked', st.bob ? 'true' : 'false');
       steps.classList.toggle('on', st.steps);
       steps.setAttribute('aria-checked', st.steps ? 'true' : 'false');
+      const qa = this.host.quality;
+      const qrow = pop.querySelector('.wk-qrow');
+      qrow.hidden = !qa;
+      if (qa) {
+        const q = qa.get();
+        pop.querySelector('[data-out="q"]').textContent = ({ low: 'Low', med: 'Medium', high: 'High' })[q.tier] + (q.forced ? ' (URL)' : q.pref === 'auto' ? ' (auto)' : '');
+        for (const b of qrow.querySelectorAll('[data-q]')) b.setAttribute('aria-checked', b.dataset.q === q.pref ? 'true' : 'false');
+      }
     };
+    // PR-8: graphics tier; a change reloads the page (shadow maps, AO and the post chain are built for one tier)
+    for (const b of pop.querySelectorAll('[data-q]')) {
+      b.addEventListener('click', () => {
+        const qa = this.host.quality;
+        if (qa && b.dataset.q !== qa.get().pref) qa.set(b.dataset.q);
+      });
+    }
     const save = () => {
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* private mode */ }
       paint();

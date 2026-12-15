@@ -19,10 +19,19 @@ import './sheet.js';
 const params = new URLSearchParams(location.search);
 const SHOT = params.has('shot');
 const PROCEDURAL = params.get('procedural') === '1';
+// PR-8: graphics tier. Order: ?q= > the walk settings pick (Low / Medium / High) > the tier measured by auto on an
+// earlier visit > the device guess. Stored as { pref: 'auto' | tier, auto: measured tier }.
+const QKEY = 'seven.quality.v1';
+const TIERS = ['low', 'med', 'high'];
+const qStore = (() => { try { return JSON.parse(localStorage.getItem(QKEY) || 'null') || {}; } catch { return {}; } })();
+const saveQ = () => { try { localStorage.setItem(QKEY, JSON.stringify(qStore)); } catch { /* private mode */ } };
 function detectQuality() {
   const q = params.get('q');
   if (q === 'low') return 'low';
+  if (q === 'med') return 'med';
   if (q === 'high' || SHOT) return 'high';
+  if (TIERS.includes(qStore.pref)) return qStore.pref;
+  if (TIERS.includes(qStore.auto)) return qStore.auto;
   const ua = navigator.userAgent || '';
   const phone = /Android|iPhone|iPod|iPad|Mobile/i.test(ua);
   const coarse = window.matchMedia('(pointer: coarse)').matches;
@@ -43,7 +52,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, dep
 renderer.debug.checkShaderErrors = !!import.meta.env.DEV;
 const W = () => window.innerWidth, H = () => window.innerHeight;
 // PR-8: pixel-ratio cap per tier (a 1.5x buffer on a 1440p / 4K screen was 5-12 MP of AO + bloom per frame)
-const DPR_CAP = SHOT ? 1 : ({ low: 1.0, med: 1.25, high: 1.5 })[Q];
+const DPR_OF = { low: 1.0, med: 1.25, high: 1.5 };
+let DPR_CAP = SHOT ? 1 : DPR_OF[Q];
 const targetDpr = () => Math.min(window.devicePixelRatio || 1, DPR_CAP);
 let dpr = targetDpr();
 renderer.setPixelRatio(dpr);
@@ -532,6 +542,7 @@ function walkHost() {
     requestRender, setAutoOrbit,
     // PR-8: compile an object's shaders off the main thread (KHR_parallel_shader_compile) before it is first drawn
     compile: (obj) => renderer.compileAsync(obj, camera, scene),
+    quality,
     isCityOn: () => cityVisible,
     setChromeHidden(on) {
       document.body.classList.toggle('walking', on);
@@ -597,6 +608,42 @@ if (!SHOT) {
     requestRender();
   });
 }
+
+/**
+ * PR-8 auto tier: on the first visit with no pick, time ~2 s of rendered frames once the city is in and settle the tier
+ * (median frame > 40 ms: Low; > 22 ms on High: Medium; < 9 ms on Medium (desktop): High). The pixel ratio follows at
+ * once; shadow-map size, AO and bloom follow on the next load. Stored, so it runs once per browser.
+ */
+function autoTier() {
+  if (SHOT || params.get('q') || TIERS.includes(qStore.pref) || TIERS.includes(qStore.auto)) return;
+  const dts = [];
+  let last = performance.now();
+  const t0 = last;
+  const tick = (t) => {
+    dts.push(t - last); last = t;
+    requestRender();
+    if (t - t0 < 2000 || dts.length < 8) { requestAnimationFrame(tick); return; }
+    const s = dts.slice(3).sort((a, b) => a - b), ms = s[s.length >> 1];
+    let tier = Q;
+    if (ms > 40) tier = 'low';
+    else if (ms > 22 && Q === 'high') tier = 'med';
+    else if (ms < 9 && Q === 'med') tier = 'high';
+    qStore.auto = tier; saveQ();
+    window.__autoTier = { ms: Math.round(ms * 10) / 10, tier, from: Q };
+    if (tier !== Q) { DPR_CAP = DPR_OF[tier]; window.dispatchEvent(new Event('resize')); }
+  };
+  requestAnimationFrame(tick);
+}
+const quality = {
+  get: () => ({ pref: TIERS.includes(qStore.pref) ? qStore.pref : 'auto', tier: Q, forced: !!params.get('q') }),
+  /** Store the pick and reload (shadow maps, AO and the post chain are built for one tier at load). */
+  set: (pref) => {
+    if (pref === 'auto') { delete qStore.pref; delete qStore.auto; } else qStore.pref = pref;
+    saveQ();
+    const u = new URL(location.href); u.searchParams.delete('q');
+    location.replace(u.toString());
+  },
+};
 
 window.addEventListener('resize', () => {
   camera.aspect = W() / H(); camera.updateProjectionMatrix();
@@ -801,6 +848,7 @@ if (!PROCEDURAL) {
     if (++n > 3) {
       document.body.dataset.ready = '1';
       stats();
+      autoTier();
     } else requestAnimationFrame(chk);
   };
   requestAnimationFrame(chk);
