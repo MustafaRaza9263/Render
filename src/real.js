@@ -30,9 +30,11 @@ export const COMPOUND_CENTER = new THREE.Vector3(20.2, 48, -7.2);
 
 const LOD_Y = 64;
 // Aerial is ~340–430 m from the towers and CAM02 ~290–380 m, so both sit on
-// lod1. Rear (~160–250 m), street and courtyard stay on lod0. site_far
+// lod1. PR-8: lod0 only within 160 m of a tower's mid-height in the orbit views, so the far side of the compound stays on
+// lod1 from the courtyard / street / rear views (the compound is ~170 m across: at 270 m every tower was lod0). In Walk
+// mode setFocus() takes over: only the walker's own tower (or the one they stand by) is lod0. site_far
 // replaces the compound once the camera leaves the neighbourhood.
-const LOD1_DISTANCE = 270;
+const LOD1_DISTANCE = 160;
 // Start the lod0 download before the swap so the high detail is ready on arrival.
 const LOD0_FETCH = 350;
 const FAR_DISTANCE = 2400;
@@ -133,10 +135,24 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
 
   const towerById = Object.fromEntries(REAL_TOWERS.map((t) => [t.id, t]));
 
+  // PR-8: Walk-mode focus. undefined = distance-based LOD (orbit views); a tower id or null = Walk mode: that tower on
+  // lod0, every other tower on lod1 whatever the distance.
+  let focus;
+  function setLevel(lod, k) {
+    if (lod.getCurrentLevel() === k) return false;
+    lod.levels.forEach((l, i) => { l.object.visible = i === k; });
+    lod._currentLevel = k;
+    return true;
+  }
   function refreshLod(camera) {
     if (!camera) return;
-    for (const lod of Object.values(lods)) {
+    for (const [id, lod] of Object.entries(lods)) {
       if (lod.levels.length < 2) continue;
+      if (focus !== undefined) {
+        // levels are sorted by distance: 0 = lod0 (distance 0), 1 = lod1
+        if (setLevel(lod, id === focus ? 0 : 1)) onShadow();
+        continue;
+      }
       const before = lod.getCurrentLevel();
       lod.update(camera);
       if (lod.getCurrentLevel() !== before) onShadow();
@@ -286,7 +302,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
 
   function runBackground() {
     bgTimer = 0;
-    if (!armed || !fastConnection()) return;
+    if (!armed || !fastConnection() || focus !== undefined) return;   // PR-8: no background lod0 parsing while walking
     const idleFor = performance.now() - lastActivity;
     if (interacting || cameraMoving || idleFor < 3000) {
       bgTimer = setTimeout(runBackground, Math.max(200, 3000 - idleFor));
@@ -295,6 +311,16 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     const rest = REAL_TOWERS.map((t) => t.id).filter((id) => !lod0Jobs.has(id));
     if (rest.length) ensureLod0(rest, 3, false);
   }
+
+  /** PR-8: Walk mode: only tower `id` (or none: null) gets lod0; undefined restores the distance-based LOD. */
+  api.setFocus = (id) => {
+    if (focus === id) return;
+    const was = focus;
+    focus = id;
+    if (id) ensureLod0([id], 1, true);
+    if (id === undefined && was !== undefined) scheduleBackground();
+    if (lastCamera) refreshLod(lastCamera);
+  };
 
   api.noteView = (name) => {
     if (CLOSE_VIEWS.has(name)) ensureLod0(REAL_TOWERS.map((t) => t.id), 2, false);
@@ -317,7 +343,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
       }
     }
     refreshLod(camera);
-    if (!armed || !detail) return;
+    if (!armed || !detail || focus !== undefined) return;   // PR-8: Walk mode fetches only the focus tower's lod0
     const near = [];
     const soon = [];
     const switchD = LOD1_DISTANCE * LOD1_DISTANCE;

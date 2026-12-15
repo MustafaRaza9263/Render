@@ -481,6 +481,18 @@ function walkLook(mix, ind) {
   setWalkAO(mix > 0.5);
 }
 let walk = null;
+/** PR-8: the tower that gets lod0 while walking: the one the walker is in, else the nearest within 45 m (entrances, decks). */
+function walkFocus() {
+  const it = walk.interior;
+  if (it && it.in) return it.in.id;
+  if (it && it.bridge) return null;
+  let best = null, bd = 45 * 45;
+  for (const t of realApi.towers) {
+    const dx = walk.pos.x - t.x, dz = walk.pos.z - t.z, d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = t.id; }
+  }
+  return best;
+}
 let walkLoading = null;
 function setAutoOrbit(on) {
   controls.autoRotate = on;
@@ -633,7 +645,7 @@ function loop(now) {
   const orbit = !!controls.autoRotate;
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
   if (viewMoving) lastMoveAt = performance.now();
-  if (realApi) realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit });
+  if (realApi) { realApi.setFocus(walk && walk.active ? walkFocus() : undefined); realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit }); }
   if (shadowWait && viewMoving) {
     if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }
   } else if (shadowWait && !viewMoving && !shadowTimer) {
