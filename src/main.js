@@ -358,7 +358,7 @@ async function build() {
 // ---------------- presets ----------------
 const MODES = {
   day: { elev: 40, az: 0, turb: 4, ray: 0.4, sun: '#fff6e8', sunI: 3.4, hemiI: 0.16, night: 0, fog: '#d8d9d4', fogD: 0.00028, grade: [1.04, 1.01, 0.96, 0.94, 1.12], env: 0.7, bgI: 2.0, skyK: 0.026, bloom: 0.15, thr: 1.55 },
-  dusk: { elev: 5, az: 292, turb: 9, ray: 2.2, sun: '#ffd8b4', sunI: 1.4, hemiI: 0.2, night: 0.65, fog: '#8f8590', fogD: 0.00065, grade: [1.03, 1.0, 0.96, 1.0, 1.05], env: 0.45, bgI: 2.2, skyK: 0.1, bloom: 0.6, thr: 1.0 },
+  dusk: { elev: 5, az: 292, turb: 9, ray: 2.2, sun: '#ffe2c8', sunI: 1.35, hemiI: 0.3, night: 0.65, fog: '#8f8590', fogD: 0.00065, grade: [1.02, 1.0, 0.98, 0.96, 1.05], env: 0.32, bgI: 2.2, skyK: 0.1, bloom: 0.6, thr: 1.0 },
   night: { elev: -10, az: 300, turb: 2, ray: 1, sun: '#8fa8ff', sunI: 0.12, hemiI: 0.04, night: 1, fog: '#141824', fogD: 0.0008, grade: [1.0, 0.98, 0.97, 1.0, 1.04], env: 0.35, bgI: 1.0, bloom: 1.05, thr: 0.85 },
 };
 MODES.day.elev = DAY_SUN.elev;
@@ -402,7 +402,8 @@ function applyMode(name) {
   placeSun();
   sun.color.set(m.sun); sun.intensity = m.sunI;
   hemi.intensity = m.hemiI;
-  hemi.color.set(name === 'night' ? '#30406a' : '#cfe2ff');
+  // phase 2: a neutral dusk sky fill (the pink dusk sky probe alone left shadowed faces brown)
+  hemi.color.set(name === 'night' ? '#30406a' : name === 'dusk' ? '#dfe2e8' : '#cfe2ff');
   scene.fog = new THREE.FogExp2(m.fog, m.fogD);
   scene.environmentIntensity = m.env;
   U.uNight.value = m.night;
