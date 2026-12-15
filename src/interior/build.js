@@ -337,13 +337,14 @@ function facadeOnly(data, kind, grid, raw) {
   return raw;
 }
 
-/** Door frame: two jambs and a head, FRAME_T deep, round the opening a-b (metres), head at DOOR_HEAD. */
-function doorFrame(au, av, bu, bv, out) {
+/** Door frame: two jambs and a head, FRAME_T deep (Phase 3: or the host wall + 4 cm, plan.doorT), round the opening a-b
+ * (metres), head at DOOR_HEAD. */
+function doorFrame(au, av, bu, bv, out, depth = FRAME_T) {
   const L = Math.hypot(bu - au, bv - av);
   if (L < 0.3) return;
   const tu = (bu - au) / L, tv = (bv - av) / L, h = FRAME_W / 2;
-  for (const [cu, cv] of [[au, av], [bu, bv]]) out.push(segBox(cu - tu * h, cv - tv * h, cu + tu * h, cv + tv * h, FRAME_T, 0, DOOR_HEAD));
-  out.push(segBox(au - tu * h, av - tv * h, bu + tu * h, bv + tv * h, FRAME_T, DOOR_HEAD - FRAME_W, DOOR_HEAD));
+  for (const [cu, cv] of [[au, av], [bu, bv]]) out.push(segBox(cu - tu * h, cv - tv * h, cu + tu * h, cv + tv * h, depth, 0, DOOR_HEAD));
+  out.push(segBox(au - tu * h, av - tv * h, bu + tu * h, bv + tv * h, depth, DOOR_HEAD - FRAME_W, DOOR_HEAD));
 }
 
 /**
@@ -400,8 +401,10 @@ export function buildPlan(data, kind, grid, decks = []) {
       if (inShaft((p[0] + p[2]) / 2, (p[1] + p[3]) / 2)) return;
       if (!drawn(segPts(p[0], p[1], p[2], p[3], 0.16), false)) return;
       drawnDoors[di] = true;
-      wall.push(segBox(p[0], p[1], p[2], p[3], 0.16, DOOR_HEAD, H));
-      doorFrame(p[0], p[1], p[2], p[3], frame);
+      // Phase 3: the lintel is as thick as the host wall (plan.doorT, cm), the frame 2 cm proud of it each side
+      const t = plan.doorT ? plan.doorT[di] / 100 : 0.16;
+      wall.push(segBox(p[0], p[1], p[2], p[3], t, DOOR_HEAD, H));
+      doorFrame(p[0], p[1], p[2], p[3], frame, plan.doorT ? t + 0.04 : FRAME_T);
     });
   }
   const floor = [];

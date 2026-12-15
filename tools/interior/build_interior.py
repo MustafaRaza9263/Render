@@ -287,6 +287,31 @@ def open_doorways(plan):
 
 CORE_ACROSS = 1.5   # PR-3: stair core rects reach this far across the flights (was 0.15), inside the slab box less 0.3 m
 
+def door_thickness(plan):
+    """Phase 3: host wall thickness (cm) of each plan['doors'] line, measured across the wall just beyond each jamb
+    (0.12 m past the end, along the door normal through the unioned wall polygons); the mean of the jambs that hit a
+    wall, clamped 8..45 cm; 16 (the old fixed lintel) when neither end touches a wall (lift fronts, free-standing)."""
+    from shapely.geometry import Polygon, LineString, Point
+    from shapely.ops import unary_union
+    U = unary_union([Polygon([(w[i] / 100, w[i + 1] / 100) for i in range(0, len(w), 2)]).buffer(0) for w in plan['walls']])
+    out = []
+    for d in plan['doors']:
+        a, b = (d[0] / 100, d[1] / 100), (d[2] / 100, d[3] / 100)
+        L = math.dist(a, b)
+        if L < 1e-3: out.append(16); continue
+        t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); n = (-t[1], t[0])
+        ts = []
+        for p, s in ((a, -1), (b, 1)):
+            c = (p[0] + s * t[0] * 0.12, p[1] + s * t[1] * 0.12)
+            probe = LineString([(c[0] - n[0] * 0.5, c[1] - n[1] * 0.5), (c[0] + n[0] * 0.5, c[1] + n[1] * 0.5)])
+            x = probe.intersection(U)
+            segs = [g for g in getattr(x, 'geoms', [x]) if g.geom_type == 'LineString' and g.length > 0.02]
+            if not segs: continue
+            g = min(segs, key=lambda g: g.distance(Point(c)))   # the piece through (or nearest) the jamb line
+            if g.distance(Point(c)) < 0.06: ts.append(g.length)
+        out.append(int(round(min(0.45, max(0.08, sum(ts) / len(ts))) * 100)) if ts else 16)
+    return out
+
 def core_rects(stairs, lifts_b, sbox=None):
     """Rects (metres, as polygons) that are forced open before walls are drawn: each stair tread box
     padded 1.8 m along travel (landings) and CORE_ACROSS across (the stair foyers, which the GLB slab outline notches out
@@ -1262,6 +1287,8 @@ for t in range(1, 8):
         if f % 2 == 0: bb[ax] -= 42; bb[2 + ax] += 15
         else: bb[2 + ax] += 42; bb[ax] -= 15
         cuts.append({'id': 'lifts' if bi == 0 else f'lifts{bi + 1}', 'rect': bb, 'y0': 0.3, 'y1': round(ROOF_Y - SLAB - 0.02, 3)})
+    for pl_ in (typ, conn, gnd, bas, pod):
+        if pl_ and pl_.get('solid'): pl_['doorT'] = door_thickness(pl_)
     data = {
         'v': 1, 'id': tid, 'name': NAMES[t],
         'frame': fr,
