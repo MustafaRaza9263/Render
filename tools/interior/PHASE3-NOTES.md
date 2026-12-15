@@ -125,3 +125,42 @@ The "before" perf numbers from the 3873ff9-era build were taken before lod0 had 
 before/after needs the same lod0 wait (next run). T7 is NOT pushed: with solid walls its typical floors reach 0.936. The
 candidate (gnd plan kept from the current file, the PR-E hand changes, only gnd differed) is in impl/p3/T7_solid_candidate.json.
 (e) rollout shots and the contact sheet were not taken in this run.
+
+
+## Run 4 (Dec 15): closed pockets, T7 on
+
+Commits: 8465463 (generator + T1-T3), 42d0876 (T4-T6), d70a35a (T7), then this notes commit.
+
+**Cause of the pockets.** They are not specific to floors 9-12. The same pockets appear on every typical floor, and floor 11
+only adds a ~1 m2 pocket by the lift lobby (all towers; runtime, not plan). The main cause in T5, T6 and T7 was a
+free-standing thin WALL ring (wardrobe front or screen, 1.5-1.9 m x 0.12 m) beside a bedroom door. Together with the
+GLB solid in the facade band, it left under 0.5 m to reach the door (maps of these pockets, made with h/p3map.mjs and
+p3/drawmap.py, were saved to /tmp/map_*.png, which a box replacement would lose). T1, T3 and T4 also had restored GLB-gap partitions across the way, and T1 had walls with a GLB
+opening and no DWG door line.
+
+**open_pockets (build_interior.py, typical plans of solid towers):**
+1. Free-standing thin wall pieces (< 0.6 m2, <= 0.2 m thick) within 0.45 m of a door opening are trimmed back 0.7 m from
+   it.
+2. Free floor is computed with doors open, a 0.25 m walker radius, columns, lifts and the facade-band GLB solids and rails.
+   For each pocket of 1 m2 or more that is not a lift or stair core:
+   - a restored GLB-gap partition that separates it from the main floor is dropped;
+   - otherwise a 0.9 m door line is cut where the GLB section has an opening (>= 0.75 m), or a CAD window span between the
+     two becomes a door line;
+   - otherwise the pocket is left closed.
+
+Actions on typical floors:
+- T1: 10 trims, 3 GLB-opening doors, 1 restored piece dropped.
+- T2: 10 trims, 3 restored pieces dropped; 2 pockets left closed (2.5, -9.3) and (-2.5, -9.3), 3.5 m2 each.
+- T3 and T4: 2 restored pieces dropped each.
+- T5: 9 trims. T6: 5 trims. T7: 7 trims.
+
+**Reach (doors open, every level except gnd), minimum per tower:** T1 0.964, T2 0.967, T3 0.986, T4 0.987, T5 0.968,
+T6 0.991, T7 0.970. Below 0.97:
+- T1: pocket by the Ser.Balcony (-0.7..2.8, -10.6..-3.1), 8.8 m2; 4.4 m2 at (6.3..10.8, -5.6..-4.6); three 3 m2 strips.
+- T2 floors 9-11: a furniture pocket, 4.1 m2 at (-13.8..-10.5, -15.9..-13.9), appeared after the wall trims.
+- T5 and T7: four 4.4-4.8 m2 pockets at u +-11.4..12.9 (the facade-band GLB; no GLB opening and no window line found).
+
+**T7:** the gnd plan was kept from the PR-E file. SOLID_TOWERS now defaults to T1-T7.
+
+Not done in this run: (c) wall carried over the door head and lintel dropped (the floor 12 hairline remains), and
+(d) rollout shots, contact sheet and fair before/after perf.
