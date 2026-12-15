@@ -14,6 +14,11 @@ Outputs: public/models/seven/interior/T1..T7.json and bridges.json (integer cent
 """
 import json, math, re, base64, sys, os
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import walls_solid
+# Phase 3: towers whose typ and pod (floors 1-5) walls come from walls_solid.solidify (rolled out tower by tower)
+SOLID = set(os.environ.get('SOLID_TOWERS', 'T2').split(',')) - {''}
+SOLID_STATS = []
 
 CAD = '/workspace/cad/data'
 REPO = sys.argv[1] if len(sys.argv) > 1 else '/workspace/walkshell/repo-src'
@@ -159,12 +164,29 @@ def in_box(p, box, pad=0.0):
     return box[0] - pad <= p[0] <= box[2] + pad and box[1] - pad <= p[1] <= box[3] + pad
 
 # ---------- plan extraction ----------
-def extract_plan(d, keep=None, mirror_u=False):
-    """keep(pt) -> bool filters elements by their centre. Returns runtime plan dict (cm ints)."""
+def extract_plan(d, keep=None, mirror_u=False, solid=False, outer=None, core=()):
+    """keep(pt) -> bool filters elements by their centre. Returns runtime plan dict (cm ints).
+    Phase 3: solid=True builds the walls with walls_solid.solidify (paired lines, thin rings kept, single lines 0.115 /
+    0.23 m, unioned and hole-free): every wall is a polygon in 'walls' and 'lines' is empty."""
     mu = (lambda p: [-p[0], p[1]]) if mirror_u else (lambda p: [p[0], p[1]])
     k = keep or (lambda p: True)
     walls, lines = [], []
-    for w in d['walls']:
+    if solid:
+        rings, segs = [], []
+        for w in d['walls']:
+            p = [mu(q) for q in (w.get('poly') or w['line'])]
+            closed = len(p) > 3 and math.dist(p[0], p[-1]) < 1e-3
+            if 'poly' in w or closed:
+                pp = p[:-1] if math.dist(p[0], p[-1]) < 1e-3 else p
+                if len(pp) >= 3 and abs(poly_area(pp)) >= 0.01 and k(np.mean(pp, axis=0)): rings.append([tuple(q) for q in pp])
+            else:
+                for a, b in zip(p[:-1], p[1:]):
+                    if math.dist(a, b) >= 0.05 and k(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)): segs.append((tuple(a), tuple(b)))
+        st = {}
+        polys = walls_solid.solidify(rings, segs, outer=outer, core=core, stats=st)
+        walls = [flat(list(p.exterior.coords)[:-1]) for p in polys]
+        SOLID_STATS.append(st)
+    for w in ([] if solid else d['walls']):
         if 'poly' in w:
             p = [mu(q) for q in w['poly']]
             if len(p) > 2 and math.dist(p[0], p[-1]) < 1e-3: p = p[:-1]
@@ -173,6 +195,7 @@ def extract_plan(d, keep=None, mirror_u=False):
             if not k(c): continue
             walls.append(flat(p))
         else:
+            if solid: continue
             p = [mu(q) for q in w['line']]
             closed = len(p) > 3 and math.dist(p[0], p[-1]) < 1e-3
             if closed:
@@ -917,7 +940,9 @@ for t in range(1, 8):
     typ_d = load(t, 'typical_07-12'); conn_d = load(t, 'floor20_connect')
     sb = np.asarray(slab); sbox = [sb[:, 0].min(), sb[:, 1].min(), sb[:, 0].max(), sb[:, 1].max()]
     keep_slab = lambda p: in_box(p, sbox, 0.6)
-    typ = extract_plan(typ_d, keep_slab)
+    from shapely.geometry import Polygon as _SP
+    typ = extract_plan(typ_d, keep_slab, solid=tid in SOLID, outer=_SP(slab).buffer(0), core=[l['bbox'] for l in typ_d['lifts']])
+    if tid in SOLID: print(tid, 'typ solid', SOLID_STATS[-1])
     conn = extract_plan(conn_d, keep_slab)
     for kind, pl in (('typ', typ), ('conn', conn)):
         pl['doors'] += [list(x) for x in EXTRA_DOORS.get(tid, {}).get(kind, ())]
@@ -1129,7 +1154,8 @@ for t in range(1, 8):
         d_ = load(t, sheet, fit=t)
         if sheet not in FIT_PLANS:
             du_, dv_ = CAD_FIT[tid]; _shift_plan(d_, du_, dv_)
-        pl = extract_plan(d_, lambda p, kind=kind: in_region(p, kind))
+        pl = extract_plan(d_, lambda p, kind=kind: in_region(p, kind), solid=(tid in SOLID and kind == 'pod'))
+        if tid in SOLID and kind == 'pod': print(tid, 'pod solid', SOLID_STATS[-1])
         pl['lifts'] = [list(c) for c in typ['lifts']]
         emg_here = bool(xr[kind])
         drop = [msr] + ([esr if tid in EMG_TO_B2 else ebox] if emg_here else []) + xr[kind][1:]
