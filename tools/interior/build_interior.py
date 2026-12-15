@@ -19,6 +19,7 @@ import walls_solid
 # Phase 3: towers whose typ and pod (floors 1-5) walls come from walls_solid.solidify (rolled out tower by tower)
 SOLID = set(os.environ.get('SOLID_TOWERS', 'T2').split(',')) - {''}
 SOLID_STATS = []
+GLB_GAPS = {}   # Phase 3 run 3: per tower, the GLB-only partitions restored as CAD solids (walls_solid.glb_gaps)
 
 CAD = '/workspace/cad/data'
 REPO = sys.argv[1] if len(sys.argv) > 1 else '/workspace/walkshell/repo-src'
@@ -286,6 +287,25 @@ def open_doorways(plan):
 
 
 CORE_ACROSS = 1.5   # PR-3: stair core rects reach this far across the flights (was 0.15), inside the slab box less 0.3 m
+
+def restore_glb_gaps(plan, glb_rects_cm, slab_poly):
+    """Phase 3 run 3: the runtime strips the GLB interior partitions on solid floors (gstrip.js). Where the GLB had a
+    partition with no CAD wall within 0.3 m that spans between walls (or closes a bath / kitchen), add it to plan['walls']
+    as a CAD-style solid (its GLB thickness, at least 0.115 m, extended 0.35 m into the walls it meets). Returns stats."""
+    from shapely.geometry import Polygon as _P
+    walls = [_P([(w[i] / 100, w[i + 1] / 100) for i in range(0, len(w), 2)]).buffer(0) for w in plan['walls']]
+    cols = [[x / 100 for x in c[:4]] for c in plan['cols']]
+    doors = [[(x[0] / 100, x[1] / 100), (x[2] / 100, x[3] / 100)] for x in plan['doors']]
+    rooms = [[r[0], r[1] / 100, r[2] / 100] for r in plan['rooms']]
+    glb = [[x / 100 for x in r] for r in glb_rects_cm]
+    pcs, clo = walls_solid.glb_gaps(walls, cols, doors, rooms, glb, slab_poly.buffer(-1.0, join_style=2), slab_poly.boundary)
+    add = [d['solid'] for d in pcs if d['real']]
+    if add:
+        U = walls_solid.unary_union(walls + add)
+        plan['walls'] = [flat(list(q.simplify(0.005).exterior.coords)[:-1]) for g in walls_solid._polys(U) for q in walls_solid._split_holes(g) if q.area > 0.004]
+    return {'pieces': len(pcs), 'restored': len(add), 'restored_m': round(sum(d['L'] for d in pcs if d['real']), 1),
+            'left_m': round(sum(d['L'] for d in pcs if not d['real']), 1), 'rooms_closed': clo,
+            'why': {k: sum(1 for d in pcs if d['why'] == k) for k in sorted(set(d['why'] for d in pcs))}}
 
 def door_thickness(plan):
     """Phase 3: host wall thickness (cm) of each plan['doors'] line, measured across the wall just beyond each jamb
@@ -972,7 +992,8 @@ for t in range(1, 8):
     keep_slab = lambda p: in_box(p, sbox, 0.6)
     from shapely.geometry import Polygon as _SP
     typ = extract_plan(typ_d, keep_slab, solid=tid in SOLID, outer=_SP(slab).buffer(0), core=[l['bbox'] for l in typ_d['lifts']])
-    if tid in SOLID: print(tid, 'typ solid', SOLID_STATS[-1])
+    if tid in SOLID: GLB_GAPS[tid] = restore_glb_gaps(typ, GLB_SOLIDS[tid]['typ']['solid'], _SP(slab).buffer(0))
+    if tid in SOLID: print(tid, 'typ solid', SOLID_STATS[-1], 'glb gaps', GLB_GAPS.get(tid))
     conn = extract_plan(conn_d, keep_slab)
     for kind, pl in (('typ', typ), ('conn', conn)):
         pl['doors'] += [list(x) for x in EXTRA_DOORS.get(tid, {}).get(kind, ())]

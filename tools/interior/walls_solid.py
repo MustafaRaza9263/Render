@@ -15,7 +15,8 @@ every open line as its own 0.12 m strip (two "cardboard" slabs with a hollow bet
 Door openings are cut afterwards by build_interior.open_doorways (CAD door lines); glass stays separate (plan.wins).
 """
 import math
-from shapely.geometry import Polygon, LineString, MultiPolygon, box
+import re
+from shapely.geometry import Polygon, LineString, MultiPolygon, Point, box
 from shapely.ops import unary_union, split
 from shapely import affinity
 
@@ -159,3 +160,74 @@ def wall_metres(polys):
             t = min(a, b)
             m += p.area / max(t, 0.05) if max(a, b) / max(t, 1e-6) > 3 else p.length / 2
     return round(m, 1)
+
+
+
+# ---- Phase 3 run 3: GLB partitions that the runtime strips (gstrip.js) and that have no CAD wall within NEAR ----
+NEAR = 0.3        # a GLB piece this close to a CAD wall / column is a duplicate of it
+GAP_MIN_L = 0.6   # shorter pieces are trim / fins
+GAP_MAX_T = 0.5   # thicker pieces are blocks (shafts, ducts), not partitions
+TOUCH = 0.15      # an end this close to a wall / column / the outline counts as connected
+FACADE_IN = 0.95  # region was inset by FACADE_ZONE; grow back (almost) to the outline for the room count
+
+
+def _rect_dims(p):
+    r = p.minimum_rotated_rectangle
+    c = list(r.exterior.coords)
+    a, b = math.dist(c[0], c[1]), math.dist(c[1], c[2])
+    ax = (c[0], c[1]) if a >= b else (c[1], c[2])
+    return max(a, b), min(a, b), r, ax
+
+
+def _extend(rr, ax, L, by):
+    """The rotated rect rr lengthened by 'by' at each end of its long axis ax (bridging the duplicate band to the walls)."""
+    (x0, y0), (x1, y1) = ax
+    ux, uy = (x1 - x0) / L, (y1 - y0) / L
+    cx, cy = rr.centroid.x, rr.centroid.y
+    out = []
+    for x, y in list(rr.exterior.coords)[:-1]:
+        s = 1 if (x - cx) * ux + (y - cy) * uy > 0 else -1
+        out.append((x + s * ux * by, y + s * uy * by))
+    return Polygon(out).buffer(0)
+
+
+def glb_gaps(walls, cols, doors, rooms, glb_rects, region, edge):
+    """walls: shapely Polygons of the plan's CAD walls; cols: column rects [u0, v0, u1, v1] m; doors: door lines
+    [(ua, va), (ub, vb)] m; rooms: [name, u, v] (m); glb_rects: GLB solid section rects (m); region: where the runtime
+    strips the GLB (slab outline inset by FACADE_ZONE, or the pod lobby rect inset 0.3); edge: the floor outline boundary.
+    Returns (pieces, closure): pieces are dicts {poly, L, T, real, why, near_room, solid (real only: the piece's rotated
+    rect extended NEAR at both ends)}; closure = enclosed free-space regions (doors closed) the real pieces add."""
+    cad = unary_union(list(walls) + [box(*c) for c in cols])
+    glb = unary_union([box(*r) for r in glb_rects])
+    miss = glb.intersection(region).difference(cad.buffer(NEAR, join_style=2))
+    anchor = unary_union([cad, edge])
+    out = []
+    for p in _polys(miss):
+        if p.area < 0.02: continue
+        L, T, rr, ax = _rect_dims(p)
+        cx, cy = rr.centroid.x, rr.centroid.y
+        nm = min(rooms, key=lambda r: math.dist((r[1], r[2]), (cx, cy))) if rooms else None
+        d = dict(poly=p, L=round(L, 2), T=round(T, 3), real=False, why='', c=(round(cx, 2), round(cy, 2)),
+                 near_room=nm[0] if nm and math.dist((nm[1], nm[2]), (cx, cy)) < 4 else '')
+        if L < GAP_MIN_L: d['why'] = 'short'; out.append(d); continue
+        if T > GAP_MAX_T: d['why'] = 'block'; out.append(d); continue
+        (x0, y0), (x1, y1) = ax
+        ux, uy = (x1 - x0) / L, (y1 - y0) / L
+        ends = [Point(cx - ux * L / 2, cy - uy * L / 2), Point(cx + ux * L / 2, cy + uy * L / 2)]
+        touch = [anchor.distance(e) <= TOUCH + NEAR for e in ends]   # the duplicate band was cut off each end
+        if all(touch): d['real'] = True; d['why'] = 'spans'
+        elif any(touch) and L >= 1.0 and re.search(r'bath|toilet|wash|kitch|wc|pwd|powder|store|laund', d['near_room'], re.I):
+            d['real'] = True; d['why'] = 'wet/kitchen'
+        else: d['why'] = 'free end' if any(touch) else 'free'
+        if d['real']:
+            sp = _extend(rr, ax, L, NEAR + 0.05)
+            if T < SINGLE_T: sp = sp.buffer((SINGLE_T - T) / 2, join_style=2)   # CAD-style 0.115 m at least
+            d['solid'] = sp
+        out.append(d)
+
+    def comps(extra):
+        solid = unary_union([cad] + [LineString(dl).buffer(0.06) for dl in doors] + extra)
+        free = region.buffer(FACADE_IN).difference(solid)
+        return len([g for g in _polys(free) if g.area > 1.5])
+    real = [d['solid'] for d in out if d['real']]
+    return out, (comps(real) - comps([])) if real else 0
