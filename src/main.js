@@ -14,6 +14,7 @@ import { buildRoofs } from './roof.js';
 import { buildPodium } from './podium.js';
 import { Foliage } from './vegetation.js';
 import { buildCompoundPlanting } from './props.js';
+import { stripTowerGlb } from './interior/gstrip.js';
 import './sheet.js';
 
 const params = new URLSearchParams(location.search);
@@ -528,6 +529,22 @@ function walkFocus() {
   return best;
 }
 let walkLoading = null;
+// Phase 3: strip the GLB interior partitions of a tower whose interior plans are CAD solids, once its data and lod0 are in
+const stripped = new Set();
+let stripTick = 0;
+function stripSolidGlb() {
+  for (const [id, rec] of walk.interior.towers) {
+    if (!rec.ti || stripped.has(id)) continue;
+    const d = rec.ti.data;
+    if (!Object.values(d.plans).some((p) => p && p.solid)) { stripped.add(id); continue; }
+    const obj = scene.getObjectByName(`${id}_lod0`);
+    if (!obj) continue;
+    const n = stripTowerGlb(obj, d);
+    stripped.add(id);
+    console.info(`gstrip ${id}: ${n} GLB interior triangles removed`);
+    requestRender();
+  }
+}
 function setAutoOrbit(on) {
   controls.autoRotate = on;
   $('#btn-orbit').classList.toggle('on', on);
@@ -745,6 +762,7 @@ function loop(now) {
   viewMoving = moving || gesturing || (!orbit && !!ctrl);
   if (viewMoving) lastMoveAt = performance.now();
   trackShadow();
+  if (walk && walk.active && walk.interior && ++stripTick % 30 === 0) stripSolidGlb();
   if (realApi) { realApi.setFocus(walk && walk.active ? walkFocus() : undefined); realApi.update(camera, { interacting: gesturing, moving: moving || !!ctrl || orbit }); }
   if (shadowWait && viewMoving) {
     if (shadowTimer) { clearTimeout(shadowTimer); shadowTimer = 0; }

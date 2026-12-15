@@ -236,7 +236,9 @@ def extract_plan(d, keep=None, mirror_u=False, solid=False, outer=None, core=())
         p = mu(l['uv'])
         if not k(p): continue
         rooms.append([re.sub(r'\s+', ' ', n.split("  ")[0])[:24], cm(p[0]), cm(p[1])])
-    return {'walls': walls, 'lines': lines, 'cols': cols, 'lifts': lifts, 'doors': doors, 'wins': wins, 'rooms': rooms}
+    out = {'walls': walls, 'lines': lines, 'cols': cols, 'lifts': lifts, 'doors': doors, 'wins': wins, 'rooms': rooms}
+    if solid: out['solid'] = 1   # Phase 3: CAD solids own the interior walls (runtime strips the GLB partitions, gstrip.js)
+    return out
 
 
 DOOR_T = 0.40     # PR-3: a DWG door line clears walls, wall lines and window spans this deep across it (9" walls are 0.23 m)

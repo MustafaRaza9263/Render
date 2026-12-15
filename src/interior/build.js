@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CELL, LOBBY_KINDS, gIndex, lobbyRects, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, glbMask, rectPts, segPts } from './raster.js';
+import { CELL, LOBBY_KINDS, gIndex, lobbyRects, cmPts, cmRect, greedyRects, OPEN, WALL, PASSAGE, blankLike, dilate, fillPoly, fillRect, glbMask, rectPts, segPts, FACADE_ZONE } from './raster.js';
 import { passageInfo, passageH } from './collide.js';
 import { liftSpecs, liftRect, callPanel, shaftRect, FRONT_T, FRONT_OUT, DOOR_H, SILL_D0, CAR_D0 } from './liftspec.js';
 import { buildHall, hallGrid } from './hall.js';
@@ -324,6 +324,19 @@ function insetOnGlb(pts, raw) {
   return a2 * area > 0 && Math.abs(a2) > 0.3 * Math.abs(area) ? out : pts;
 }
 
+/** Phase 3: keep only the GLB mask cells within FACADE_ZONE of the floor outline (slab + open rects). */
+function facadeOnly(data, kind, grid, raw) {
+  const plan = data.plans[kind];
+  const inside = blankLike(grid);
+  fillPoly(inside, cmPts(data.slab), 1);
+  for (const r of plan.open ? data.open.concat(plan.open) : data.open) fillRect(inside, cmRect(r), 1);
+  const edge = blankLike(grid);
+  for (let k = 0; k < edge.a.length; k++) edge.a[k] = inside.a[k] ? 0 : 1;
+  const zone = dilate(edge, Math.round(FACADE_ZONE / CELL));
+  for (let k = 0; k < raw.a.length; k++) if (!zone.a[k]) raw.a[k] = 0;
+  return raw;
+}
+
 /** Door frame: two jambs and a head, FRAME_T deep, round the opening a-b (metres), head at DOOR_HEAD. */
 function doorFrame(au, av, bu, bv, out) {
   const L = Math.hypot(bu - au, bv - av);
@@ -349,7 +362,9 @@ export function buildPlan(data, kind, grid, decks = []) {
   const frame = [];
   const drawnDoors = plan.doors.map(() => false);   // PR-4: door leaves hang only in the frames drawn here
   const cover = coverTester(grid);
-  const raw = LOBBY_KINDS.has(kind) ? null : glbMask(data, kind, grid);
+  // Phase 3: on a solid-wall plan the GLB interior partitions are stripped at load (gstrip.js), so only the GLB facade
+  // (within FACADE_ZONE of the floor outline) may stand in for a CAD wall; every interior CAD solid is drawn
+  const raw = LOBBY_KINDS.has(kind) ? null : plan.solid ? facadeOnly(data, kind, grid, glbMask(data, kind, grid)) : glbMask(data, kind, grid);
   const glb = raw ? dilate(raw, 1) : null;
   const dwg = blankLike(grid);
   for (const w of plan.walls) fillPoly(dwg, cmPts(w), 1);
