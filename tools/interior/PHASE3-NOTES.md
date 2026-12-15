@@ -72,3 +72,56 @@ in a 36 cm wall before that). T2 typ doorT: mostly 37/36 cm (corridor/party wall
   (f12 flat, f25 corridor, f3). No sky/void seen; the grey GLB panel in the flat shot is now the CAD wall.
 - Not proven exhaustively: GLB-only partitions (no CAD wall under them) are removed too, so a few spots can now be open plan
   where the GLB had a wall; partial CAD/GLB overlaps inside the 1 m facade band can still z-fight.
+
+
+## Run 3 (Dec 15): GLB-gap sweep, z-fight, rollout to T1, T3, T4, T5, T6
+
+**(a) Sweep (walls_solid.glb_gaps, build_interior.restore_glb_gaps).** GLB section solids (plans.typ.glb.solid) inside
+the strip region (slab outline inset 1.0 m) with no CAD wall or column within 0.3 m. A piece is restored as a CAD solid when
+it spans (both ends within 0.45 m of a wall/column/the outline) or has one end anchored, is at least 1 m long and sits by a
+bath/kitchen/store label. It keeps its GLB thickness (at least 0.115 m) and is extended 0.35 m into the walls. Pieces under
+0.6 m long ('short' trim/fins), over 0.5 m thick ('block') or with free ends are left out. Rooms closed = enclosed
+free-space regions (doors closed) the restored pieces add. Typical floors (pod plans carry no GLB section, so pod is not swept):
+
+| tower | pieces | restored (m) | left out (m) | rooms closed |
+|---|---|---|---|---|
+| T1 | 16 | 7 (9.8) | 9.0 | 1 |
+| T2 | 37 | 20 (26.3) | 14.7 | 5 |
+| T3 | 24 | 10 (17.1) | 5.1 | 2 |
+| T4 | 21 | 8 (17.0) | 5.5 | 1 |
+| T5 | 24 | 7 (11.3) | 7.5 | 1 |
+| T6 | 6 | 4 (7.6) | 0.8 | 0 |
+| T7 (held) | 22 | 5 (8.3) | 6.8 | 1 |
+
+**(b)** gstrip.js also drops a facade-band GLB face (within FACADE_ZONE + 5 cm of the outline, solid typ floors) whose three
+corners lie within 2 cm of one CAD wall edge and inside its span (the CAD face covers it), so the GLB never z-fights a CAD
+face. T2 4,380 triangles; T1 1,816, T3 5,974, T4 3,713, T5 8,273, T6 1,050. Floor 12 seam: the lintel is now 2 cm into the
+jamb walls and doorT/doorO carry 0.1 cm, so the lintel faces are flush. A faint hairline at that door's jamb line is
+still visible in chk_f12_flat_side.png (the lintel and the wall are separate pieces; a true weld would mean cutting
+openings only up to the door head in the generator).
+
+**(c, d) Rollout.** make_valid replaces buffer(0) for rings, and the repaired area replaces the signed area as the keep test.
+The big closed rings that the old rule dropped as hatch are all kept: T3 5 rings = 34.4 m, T4 5 = 40.0 m, T5 1 = 6.9 m,
+T7 1 = 6.8 m of centreline per typical floor. Kitchens: no open WALL line pairs 0.25-0.40 m apart within 3 m of a kitchen
+label in any tower, so the 0.40 m pairing does not merge counters or shafts. T5 single lines (0.115/0.23 m solids): 9.76 m
+on typ, 1.37 m on pod. Drawn wall centreline per floor, typ (wall mesh vertical area / height / 2), before -> after:
+T1 388 -> 504, T3 329 -> 448, T4 329 -> 472, T5 366 -> 533, T6 156 -> 295 (T7 candidate 353 -> 536). Pod drops (T1
+139 -> 98, T6 112 -> 97, T4 108 -> 89, T5 122 -> 104) because each pair of 12 cm strips (4 faces) is now one solid (2 faces).
+T4's gnd changed too (133 -> 115): the stair landing depth dB and the spawn follow the new walls (gnd lines and xr); not yet
+checked by eye.
+
+Reach (doors open, every level except gnd) and main stair 12 -> B2, at the floor 7 corridor perf spot:
+
+| tower | min reach | stair | calls | tris | stripped |
+|---|---|---|---|---|---|
+| T1 | 0.960 (f11) | 14/14 | 285 | 3,393,093 | 17,931 |
+| T3 | 0.985 | 14/14 | 174 | 2,241,760 | 18,784 |
+| T4 | 0.987 | 14/14 | 252 | 3,148,869 | 16,797 |
+| T5 | 0.951 (f11) | 14/14 | 134 | 2,240,597 | 29,334 |
+| T6 | 0.957 (f11) | 14/14 | 192 | 2,392,761 | 14,589 |
+| T7 (held) | 0.936 | 14/14 | 231 | 3,293,872 | 28,785 |
+
+The "before" perf numbers from the 3873ff9-era build were taken before lod0 had loaded, so they can't be compared; a fair
+before/after needs the same lod0 wait (next run). T7 is NOT pushed: with solid walls its typical floors reach 0.936. The
+candidate (gnd plan kept from the current file, the PR-E hand changes, only gnd differed) is in impl/p3/T7_solid_candidate.json.
+(e) rollout shots and the contact sheet were not taken in this run.
