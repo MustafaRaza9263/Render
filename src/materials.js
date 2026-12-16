@@ -550,9 +550,12 @@ export function createRealMaterials(M, maps) {
   const R = {};
   R.facade_white = paint(std({ name: 'facade_white', color: '#e6e1d8', roughness: 0.62, metalness: 0 }), 0.16);
   // dark warm-grey stone cladding (reference renders); the fins / frames stay facade_white
-  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#53514e', roughness: 0.8, metalness: 0 }), 0.3);
+  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#4a4845', roughness: 0.8, metalness: 0 }), 0.3);
+  // podium.glb: its only grey-panel faces are the Seven sign backdrops, light honed stone in the official renders
+  R.podium_grey_panel = paint(std({ name: 'podium_grey_panel', color: '#8f8b85', roughness: 0.7, metalness: 0 }), 0.15);
   R.concrete = paint(std({ name: 'concrete', color: '#bdb8b0', roughness: 0.92, metalness: 0 }), 0.4);
-  R.louvre = std({ name: 'louvre', color: '#c8c6c1', roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  // podium vertical slat screens: dark charcoal metal in the official day renders (they read white before)
+  R.louvre = std({ name: 'louvre', color: '#4f5248', roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 });
   R.metal_dark = std({ name: 'metal_dark', color: '#2d3033', roughness: 0.38, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 1.05 });
   R.planter_green = std({ name: 'planter_green', color: '#5a7548', roughness: 0.95 });
   R.podium_court_green = std({ name: 'podium_court_green', color: '#4f8a3c', roughness: 0.88 });
