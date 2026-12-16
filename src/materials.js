@@ -489,6 +489,31 @@ const GI_LOBBY_WALL = `
             diffuseColor.rgb = mix(diffuseColor.rgb, stone, near);
             gGiR = near; gGiK = 0.38;
           }`;
+/**
+ * Day exterior: the reference renders clad the wall panels between the white fins in dark warm-grey stone. Large
+ * stone slabs (1.2 x 0.6 m, staggered) with per-slab tone, a fine speckle and hairline joints, world space on the
+ * vertical faces only, so the panels read as honed stone instead of flat paint.
+ */
+function stoneCladding(mat) {
+  return chain(mat, 'stone', (sh) => {
+    worldVaryings(sh, 'vSt');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        vec3 an = abs(vStN);
+        if (an.y < 0.5) {
+          float hz = an.x > an.z ? vStW.z : vStW.x;
+          vec2 q = vec2(hz / 1.2, vStW.y / 0.6);
+          q.x += 0.5 * mod(floor(q.y), 2.0);
+          vec2 f = abs(fract(q) - 0.5);
+          float joint = smoothstep(0.485, 0.497, max(f.x, f.y));
+          float tone = h21(floor(q));
+          float speck = h21(floor(vec2(hz, vStW.y) * 37.0)) * 0.6 + h21(floor(vec2(hz, vStW.y) * 9.0)) * 0.4;
+          diffuseColor.rgb *= (0.88 + 0.2 * tone) * (0.93 + 0.12 * speck) * (1.0 - 0.3 * joint);
+        }
+      }`);
+  });
+}
+
 function glbInterior(mat, floor) {
   return chain(mat, floor ? 'glbinF' : 'glbinW', (sh) => {
     sh.uniforms.uGPark = GLBIN.uPark; sh.uniforms.uGLobby = GLBIN.uLobby; sh.uniforms.uGLobbyY = GLBIN.uLobbyY;
@@ -524,7 +549,8 @@ export function createRealMaterials(M, maps) {
   };
   const R = {};
   R.facade_white = paint(std({ name: 'facade_white', color: '#e6e1d8', roughness: 0.62, metalness: 0 }), 0.16);
-  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#9a9590', roughness: 0.7, metalness: 0 }), 0.22);
+  // dark warm-grey stone cladding (reference renders); the fins / frames stay facade_white
+  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#53514e', roughness: 0.8, metalness: 0 }), 0.3);
   R.concrete = paint(std({ name: 'concrete', color: '#bdb8b0', roughness: 0.92, metalness: 0 }), 0.4);
   R.louvre = std({ name: 'louvre', color: '#c8c6c1', roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.6 });
   R.metal_dark = std({ name: 'metal_dark', color: '#2d3033', roughness: 0.38, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 1.05 });
@@ -534,12 +560,13 @@ export function createRealMaterials(M, maps) {
   R.jogging_pink = std({ name: 'jogging_pink', color: '#c8746a', roughness: 0.92 });
   R.solar = phys({ name: 'solar', color: '#1d2a3f', roughness: 0.18, metalness: 0.4, side: THREE.DoubleSide, envMapIntensity: 1.2 });
   R.gold_logo = phys({ name: 'gold_logo', color: '#c9a227', roughness: 0.28, metalness: 1, envMapIntensity: 1.5, reflectivity: 0.8 });
-  // Blue-grey reflective glass. Clearcoat supplies a fresnel sheen on top of the env reflection.
-  R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 2.15, emissive: '#000000' });
-  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
+  // Dark blue-grey reflective glass (darker for the reference renders' smoky glazing). Clearcoat supplies a fresnel sheen on top of the env reflection.
+  R.glass = phys({ name: 'glass', color: '#2c3a45', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 1.9, emissive: '#000000' });
+  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#6f838d', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.45, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
   R.water_pool = phys({ name: 'water_pool', color: '#2f8fb3', roughness: 0.05, metalness: 0.02, normalMap: M.water.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.45, emissive: '#1aa6d8', emissiveIntensity: 0.04, transparent: true, opacity: 0.9 });
   litWindows(R.glass);
   uplightWash(R.facade_white);
+  stoneCladding(R.facade_grey_panel);
   parkingConcrete(R.concrete);
   glbInterior(R.facade_white, false);
   glbInterior(R.concrete, true);
