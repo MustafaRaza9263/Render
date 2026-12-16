@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fetchJson } from './net.js';
-import { cutify } from './materials.js';
+import { cutify, dayShrub } from './materials.js';
 import { rng } from './batch.js';
 
 // Low-poly stand-ins for the V-Ray proxies. Photogrammetry CC0 trees are too
@@ -125,7 +125,7 @@ export async function buildCompoundPlanting(scene, M, vegetation) {
   g.name = 'CompoundPlanting';
   // cutify: the tower interior cut boxes (Walk mode) discard planting inside them like the rest of the exterior
   const palmMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#4f6b32', roughness: 0.8 }));
-  const shrubMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 }));
+  const shrubMat = dayShrub(cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 })));
   const groundMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_ground', color: '#5a7548', roughness: 0.95 }));
   const palms = [], shrubs = [], ground = [];
   for (const v of all) {

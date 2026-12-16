@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { createMaterials, createRealMaterials, loadPlasterMaps, U, WIN, GLBIN } from './materials.js';
+import { createMaterials, createRealMaterials, loadPlasterMaps, U, DAYTUNE, WIN, GLBIN } from './materials.js';
 import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { TOWERS, Y_TOP, Y_POD } from './layout.js';
 import { buildTower } from './tower.js';
@@ -421,6 +421,8 @@ function applyMode(name) {
   scene.fog = new THREE.FogExp2(m.fog, m.fogD);
   scene.environmentIntensity = m.env;
   U.uNight.value = m.night;
+  DAYTUNE.uDayStone.value = name === 'day' ? DAYTUNE.stone : 1;
+  DAYTUNE.uDayShrub.value = name === 'day' ? DAYTUNE.shrub : 1;
   bloom.intensity = m.bloom; bloom.luminanceMaterial.threshold = m.thr;
   grade.uniforms.get('uGain').value.set(m.grade[0], m.grade[1], m.grade[2]); grade.uniforms.get('uSat').value = m.grade[3]; grade.uniforms.get('uCon').value = m.grade[4]; grade.uniforms.get('uExp').value = m.exp ?? 1;
   const n = m.night;

@@ -3,6 +3,8 @@ import * as T from './textures.js';
 import { assetUrl } from './net.js';
 
 export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
+// DV-12 day-only darkening: 1 in dusk/night (unchanged), lower in day. Set from applyMode.
+export const DAYTUNE = { uDayStone: { value: 1 }, uDayShrub: { value: 1 }, stone: 0.045, shrub: 0.32 };
 
 const HASH = `
 #ifndef H21_DEF
@@ -496,6 +498,8 @@ const GI_LOBBY_WALL = `
  */
 function stoneCladding(mat) {
   return chain(mat, 'stone', (sh) => {
+    sh.uniforms.uDayStone = DAYTUNE.uDayStone;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uDayStone;');
     worldVaryings(sh, 'vSt');
     sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       {
@@ -509,6 +513,7 @@ function stoneCladding(mat) {
           float tone = h21(floor(q));
           float speck = h21(floor(vec2(hz, vStW.y) * 37.0)) * 0.6 + h21(floor(vec2(hz, vStW.y) * 9.0)) * 0.4;
           diffuseColor.rgb *= (0.88 + 0.2 * tone) * (0.93 + 0.12 * speck) * (1.0 - 0.3 * joint);
+          diffuseColor.rgb *= uDayStone;
         }
       }`);
   });
@@ -576,4 +581,19 @@ export function createRealMaterials(M, maps) {
   for (const mat of Object.values(R)) cutify(mat);
   M.real = R;
   return R;
+}
+
+// DV-12: day-only darkening of the podium/compound shrub foliage (day look was a pale sage).
+export function dayShrub(mat) {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, renderer) => {
+    if (prev) prev(sh, renderer);
+    sh.uniforms.uDayShrub = DAYTUNE.uDayShrub;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uDayShrub;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n      diffuseColor.rgb *= uDayShrub;');
+  };
+  const k = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
+  mat.customProgramCacheKey = () => 'dayShrub' + k();
+  return mat;
 }
