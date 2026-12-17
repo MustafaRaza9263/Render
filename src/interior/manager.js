@@ -4,7 +4,7 @@ import { nightLevel } from './surface.js';
 import { CUT } from '../materials.js';
 import { TOWER_HULLS } from '../data/walk_data.js';
 import { TowerInterior, webToLocal } from './tower.js';
-import { PASSAGE, APRON, entryLegs, apronRect, cmRect, gIndex, lobbyRects } from './raster.js';
+import { PASSAGE, APRON, CELL, entryLegs, apronRect, cmRect, gIndex, lobbyRects, blankLike, fillPoly } from './raster.js';
 import { cellVal, passageInfo, passageS, standAt, stairLevel, walkable, inExit, RADIUS_IN } from './collide.js';
 import { SHAFT } from './raster.js';
 import { doorCutMatrices } from '../walk/podium.js';
@@ -50,6 +50,9 @@ function applyCad(data, cad) {
       if (String(level.n) === String(n)) level.plan = kind;
     }
   }
+  // the ground entrance passage as the CAD lobby wall allows it (build_cad_plan.py ground_entry)
+  if (cad.entry && data.entry) data.entry = { ...data.entry, ...cad.entry };
+  delete data._pass;
   data.cadV = 2;
 }
 
@@ -59,6 +62,29 @@ function withCad(id, data, priority) {
     applyCad(data, cad);
     return data;
   });
+}
+
+// Street walkers keep this far from the drawn solids of a CAD ground plan (the lobby wall and the podium columns).
+const STREET_R = 0.25;
+
+/** Mask (1 = solid) of a built CAD ground plan's walls and columns on its walk grid, cached on the tower; null otherwise. */
+function cadSolidMask(ti) {
+  if (ti._solidMask !== undefined) return ti._solidMask;
+  const P = ti.data.plans.gnd, pl = ti.plans && ti.plans.gnd;
+  if (!P || !P.cad || !pl || !pl.grid) return null;
+  const m = blankLike(pl.grid);
+  for (const s of P.solids) fillPoly(m, s.r.map((x) => x * 0.01), 1);
+  return (ti._solidMask = m);
+}
+
+/** True when a body of radius r at local (u, v) overlaps a set mask cell (centre and eight rim points). */
+function hitsMask(m, u, v, r) {
+  for (let k = -1; k < 8; k++) {
+    const a = (k * Math.PI) / 4, pu = k < 0 ? u : u + r * Math.cos(a), pv = k < 0 ? v : v + r * Math.sin(a);
+    const i = Math.floor((pu - m.u0) / CELL), j = Math.floor((pv - m.v0) / CELL);
+    if (i >= 0 && j >= 0 && i < m.nu && j < m.nv && m.a[j * m.nu + i]) return true;
+  }
+  return false;
 }
 
 function idle() {
@@ -516,6 +542,9 @@ export class InteriorManager {
       if (!info || pos.h > 3) continue;
       const q = webToLocal(ti.data.frame, nx, nz);
       const g = ti.plans.gnd.grid;
+      // a CAD ground plan draws its lobby wall and the podium columns out on the street level too: they block there
+      const sm = cadSolidMask(ti);
+      if (sm && hitsMask(sm, q.u, q.v, STREET_R)) return false;
       const c = cellVal(g, q.u, q.v);
       if (c === PASSAGE) return false;   // never into the passage sideways from the street
       if (c !== APRON) {

@@ -75,7 +75,7 @@ export class TowerInterior {
       const cad = !!this.data.plans[kind].cad;
       const grid = cad ? rasterCadPlan(this.data, kind) : rasterPlan(this.data, kind);
       await yieldFn();
-      const geos = cad ? buildCadPlan(this.data, kind) : buildPlan(this.data, kind, grid, this.decks);
+      const geos = cad ? buildCadPlan(this.data, kind, grid) : buildPlan(this.data, kind, grid, this.decks);
       const meshes = [];
       for (const key of MAT_KEYS) {
         const g = geos[key];
