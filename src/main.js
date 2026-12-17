@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { Effect, EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { createMaterials, createRealMaterials, loadPlasterMaps, U, DAYTUNE, WIN, GLBIN } from './materials.js';
+import { createMaterials, createRealMaterials, loadPlasterMaps, U, WIN, GLBIN } from './materials.js';
 import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { TOWERS, Y_TOP, Y_POD } from './layout.js';
 import { buildTower } from './tower.js';
@@ -371,7 +371,7 @@ async function build() {
 
 // ---------------- presets ----------------
 const MODES = {
-  day: { elev: 40, az: 0, turb: 4, ray: 0.4, sun: '#fff6e8', sunI: 3.4, hemiI: 0.16, night: 0, fog: '#d8d9d4', fogD: 0.00028, grade: [1.03, 1.0, 0.97, 1.12, 1.18], env: 0.45, exp: 0.86, bgI: 2.0, skyK: 0.026, bloom: 0.15, thr: 1.55 },
+  day: { elev: 40, az: 0, turb: 4, ray: 0.4, sun: '#fff6e8', sunI: 3.4, hemiI: 0.16, night: 0, fog: '#d8d9d4', fogD: 0.00028, grade: [1.04, 1.01, 0.96, 0.94, 1.12], env: 0.7, bgI: 2.0, skyK: 0.026, bloom: 0.15, thr: 1.55 },
   dusk: { elev: 5, az: 292, turb: 9, ray: 2.2, sun: '#ffe2c8', sunI: 1.35, hemiI: 0.3, night: 0.65, fog: '#8f8590', fogD: 0.00065, grade: [1.02, 1.0, 0.98, 0.96, 1.05], env: 0.32, bgI: 2.2, skyK: 0.1, bloom: 0.6, thr: 1.0 },
   night: { elev: -10, az: 300, turb: 2, ray: 1, sun: '#8fa8ff', sunI: 0.12, hemiI: 0.04, night: 1, fog: '#141824', fogD: 0.0008, grade: [1.0, 0.98, 0.97, 1.0, 1.04], env: 0.35, bgI: 1.0, bloom: 1.05, thr: 0.85 },
 };
@@ -421,10 +421,8 @@ function applyMode(name) {
   scene.fog = new THREE.FogExp2(m.fog, m.fogD);
   scene.environmentIntensity = m.env;
   U.uNight.value = m.night;
-  DAYTUNE.uDayStone.value = name === 'day' ? DAYTUNE.stone : 1;
-  DAYTUNE.uDayShrub.value = name === 'day' ? DAYTUNE.shrub : 1;
   bloom.intensity = m.bloom; bloom.luminanceMaterial.threshold = m.thr;
-  grade.uniforms.get('uGain').value.set(m.grade[0], m.grade[1], m.grade[2]); grade.uniforms.get('uSat').value = m.grade[3]; grade.uniforms.get('uCon').value = m.grade[4]; grade.uniforms.get('uExp').value = m.exp ?? 1;
+  grade.uniforms.get('uGain').value.set(m.grade[0], m.grade[1], m.grade[2]); grade.uniforms.get('uSat').value = m.grade[3]; grade.uniforms.get('uCon').value = m.grade[4];
   const n = m.night;
   M.uplight.emissiveIntensity = n * 2.4;
   M.soffitLed.emissiveIntensity = n * n * 1.6;
@@ -515,7 +513,7 @@ function walkLook(mix, ind) {
   grade.uniforms.get('uGain').value.set(lerp(m.grade[0], L.gain[0], w), lerp(m.grade[1], L.gain[1], w), lerp(m.grade[2], L.gain[2], w));
   grade.uniforms.get('uSat').value = lerp(m.grade[3], L.sat, w);
   grade.uniforms.get('uCon').value = lerp(m.grade[4], L.con, w);
-  grade.uniforms.get('uExp').value = lerp(m.exp ?? 1, L.exp, w);
+  grade.uniforms.get('uExp').value = lerp(1, L.exp, w);
   bloom.luminanceMaterial.threshold = lerp(m.thr, Math.min(m.thr, 1.1), w);
   bloom.intensity = lerp(m.bloom, Math.max(m.bloom, 0.35), w);
   hemi.groundColor.copy(HEMI_GROUND).lerp(HEMI_GROUND_WALK, mix);

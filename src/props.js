@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fetchJson } from './net.js';
-import { cutify, dayShrub } from './materials.js';
+import { cutify } from './materials.js';
 import { rng } from './batch.js';
 
 // Low-poly stand-ins for the V-Ray proxies. Photogrammetry CC0 trees are too
@@ -124,8 +124,8 @@ export async function buildCompoundPlanting(scene, M, vegetation) {
   const g = new THREE.Group();
   g.name = 'CompoundPlanting';
   // cutify: the tower interior cut boxes (Walk mode) discard planting inside them like the rest of the exterior
-  const palmMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#4f6b32', roughness: 0.8 }));
-  const shrubMat = dayShrub(cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 })));
+  const palmMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#6e8f45', roughness: 0.8 }));
+  const shrubMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 }));
   const groundMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_ground', color: '#5a7548', roughness: 0.95 }));
   const palms = [], shrubs = [], ground = [];
   for (const v of all) {
@@ -134,7 +134,7 @@ export async function buildCompoundPlanting(scene, M, vegetation) {
     else if (v.kind === 'shrub') shrubs.push({ x: v.x, y: v.y, z: v.z, sx: v.r, sy: v.h, sz: v.r, yaw });
     else ground.push({ x: v.x, y: v.y, z: v.z, sx: v.r * 1.4, sy: 1, sz: v.r * 1.4, yaw });
   }
-  const leaf = (c, it) => c.setHSL(0.24 + (((it.x * 7.1 + it.z * 3.7) % 1 + 1) % 1) * 0.05, 0.42, 0.13 + (((it.x * 1.7 + it.z * 5.3) % 1 + 1) % 1) * 0.07);
+  const leaf = (c, it) => c.setHSL(0.25 + (((it.x * 7.1 + it.z * 3.7) % 1 + 1) % 1) * 0.04, 0.38, 0.2 + (((it.x * 1.7 + it.z * 5.3) % 1 + 1) % 1) * 0.1);
   const geos = { palm: palmGeo(), shrub: shrubGeo(), ground: groundGeo() };
   const counts = { palms: palms.length, shrubs: shrubs.length, ground: ground.length, meshes: 0 };
   for (const [items, geo, mat, colorFn, name] of [[palms, geos.palm, palmMat, null, 'veg_palms'], [shrubs, geos.shrub, shrubMat, leaf, 'veg_shrubs'], [ground, geos.ground, groundMat, null, 'veg_ground']]) {

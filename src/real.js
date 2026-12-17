@@ -409,8 +409,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     detail = new THREE.Group();
     detail.name = 'RealDetail';
     const podium = mid['podium.glb'].scene;
-    // podium grey panels are the sign backdrops (light stone), not the towers' dark stone cladding
-    dress(podium, { ...lib, facade_grey_panel: lib.podium_grey_panel });
+    dress(podium, lib);
     podium.name = 'podium';
     const bridges = mid['bridges.glb'].scene;
     dress(bridges, lib);

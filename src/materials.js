@@ -3,8 +3,6 @@ import * as T from './textures.js';
 import { assetUrl } from './net.js';
 
 export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
-// DV-12 day-only darkening: 1 in dusk/night (unchanged), lower in day. Set from applyMode.
-export const DAYTUNE = { uDayStone: { value: 1 }, uDayShrub: { value: 1 }, stone: 0.045, shrub: 0.32 };
 
 const HASH = `
 #ifndef H21_DEF
@@ -491,34 +489,6 @@ const GI_LOBBY_WALL = `
             diffuseColor.rgb = mix(diffuseColor.rgb, stone, near);
             gGiR = near; gGiK = 0.38;
           }`;
-/**
- * Day exterior: the reference renders clad the wall panels between the white fins in dark warm-grey stone. Large
- * stone slabs (1.2 x 0.6 m, staggered) with per-slab tone, a fine speckle and hairline joints, world space on the
- * vertical faces only, so the panels read as honed stone instead of flat paint.
- */
-function stoneCladding(mat) {
-  return chain(mat, 'stone', (sh) => {
-    sh.uniforms.uDayStone = DAYTUNE.uDayStone;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uDayStone;');
-    worldVaryings(sh, 'vSt');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      {
-        vec3 an = abs(vStN);
-        if (an.y < 0.5) {
-          float hz = an.x > an.z ? vStW.z : vStW.x;
-          vec2 q = vec2(hz / 1.2, vStW.y / 0.6);
-          q.x += 0.5 * mod(floor(q.y), 2.0);
-          vec2 f = abs(fract(q) - 0.5);
-          float joint = smoothstep(0.485, 0.497, max(f.x, f.y));
-          float tone = h21(floor(q));
-          float speck = h21(floor(vec2(hz, vStW.y) * 37.0)) * 0.6 + h21(floor(vec2(hz, vStW.y) * 9.0)) * 0.4;
-          diffuseColor.rgb *= (0.88 + 0.2 * tone) * (0.93 + 0.12 * speck) * (1.0 - 0.3 * joint);
-          diffuseColor.rgb *= uDayStone;
-        }
-      }`);
-  });
-}
-
 function glbInterior(mat, floor) {
   return chain(mat, floor ? 'glbinF' : 'glbinW', (sh) => {
     sh.uniforms.uGPark = GLBIN.uPark; sh.uniforms.uGLobby = GLBIN.uLobby; sh.uniforms.uGLobbyY = GLBIN.uLobbyY;
@@ -554,13 +524,9 @@ export function createRealMaterials(M, maps) {
   };
   const R = {};
   R.facade_white = paint(std({ name: 'facade_white', color: '#e6e1d8', roughness: 0.62, metalness: 0 }), 0.16);
-  // dark warm-grey stone cladding (reference renders); the fins / frames stay facade_white
-  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#4a4845', roughness: 0.8, metalness: 0 }), 0.3);
-  // podium.glb: its only grey-panel faces are the Seven sign backdrops, light honed stone in the official renders
-  R.podium_grey_panel = paint(std({ name: 'podium_grey_panel', color: '#8f8b85', roughness: 0.7, metalness: 0 }), 0.15);
+  R.facade_grey_panel = paint(std({ name: 'facade_grey_panel', color: '#9a9590', roughness: 0.7, metalness: 0 }), 0.22);
   R.concrete = paint(std({ name: 'concrete', color: '#bdb8b0', roughness: 0.92, metalness: 0 }), 0.4);
-  // podium vertical slat screens: dark charcoal metal in the official day renders (they read white before)
-  R.louvre = std({ name: 'louvre', color: '#4f5248', roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 });
+  R.louvre = std({ name: 'louvre', color: '#c8c6c1', roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.6 });
   R.metal_dark = std({ name: 'metal_dark', color: '#2d3033', roughness: 0.38, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 1.05 });
   R.planter_green = std({ name: 'planter_green', color: '#5a7548', roughness: 0.95 });
   R.podium_court_green = std({ name: 'podium_court_green', color: '#4f8a3c', roughness: 0.88 });
@@ -568,32 +534,16 @@ export function createRealMaterials(M, maps) {
   R.jogging_pink = std({ name: 'jogging_pink', color: '#c8746a', roughness: 0.92 });
   R.solar = phys({ name: 'solar', color: '#1d2a3f', roughness: 0.18, metalness: 0.4, side: THREE.DoubleSide, envMapIntensity: 1.2 });
   R.gold_logo = phys({ name: 'gold_logo', color: '#c9a227', roughness: 0.28, metalness: 1, envMapIntensity: 1.5, reflectivity: 0.8 });
-  // Dark blue-grey reflective glass (darker for the reference renders' smoky glazing). Clearcoat supplies a fresnel sheen on top of the env reflection.
-  R.glass = phys({ name: 'glass', color: '#2c3a45', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 1.9, emissive: '#000000' });
-  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#6f838d', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.45, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
+  // Blue-grey reflective glass. Clearcoat supplies a fresnel sheen on top of the env reflection.
+  R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 2.15, emissive: '#000000' });
+  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
   R.water_pool = phys({ name: 'water_pool', color: '#2f8fb3', roughness: 0.05, metalness: 0.02, normalMap: M.water.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.45, emissive: '#1aa6d8', emissiveIntensity: 0.04, transparent: true, opacity: 0.9 });
   litWindows(R.glass);
   uplightWash(R.facade_white);
-  stoneCladding(R.facade_grey_panel);
   parkingConcrete(R.concrete);
   glbInterior(R.facade_white, false);
   glbInterior(R.concrete, true);
   for (const mat of Object.values(R)) cutify(mat);
   M.real = R;
   return R;
-}
-
-// DV-12: day-only darkening of the podium/compound shrub foliage (day look was a pale sage).
-export function dayShrub(mat) {
-  const prev = mat.onBeforeCompile;
-  mat.onBeforeCompile = (sh, renderer) => {
-    if (prev) prev(sh, renderer);
-    sh.uniforms.uDayShrub = DAYTUNE.uDayShrub;
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uDayShrub;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\n      diffuseColor.rgb *= uDayShrub;');
-  };
-  const k = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
-  mat.customProgramCacheKey = () => 'dayShrub' + k();
-  return mat;
 }
