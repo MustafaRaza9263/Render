@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 from shapely import Point
 
 import cad2d
+from shapely.ops import unary_union
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / 'imperial_cad_entities.json'
@@ -157,6 +158,23 @@ def _entry_ids(model):
     return ids
 
 
+def _street_faces(model, min_len=0.9, reach=1.5):
+    """Ground faces with a street frontage: at least min_len of their edge runs within reach
+    of the slab outline with no wall or column on it. A glazed shopfront (GLASS) counts: on the
+    podium the shops open on the street through their glass fronts, not onto the tower lobby."""
+    plate = model['slab']
+    solid = unary_union([p for p in list(model['span_walls']) + list(model['struct']) if p is not None and not p.is_empty])
+    near = plate.boundary.buffer(reach)
+    out = []
+    for i, room in enumerate(model['rooms']):
+        if room['kind'] not in ('flat', 'hall'):
+            continue
+        front = room['poly'].boundary.intersection(near).difference(solid.buffer(0.03))
+        if front.length >= min_len:
+            out.append(i)
+    return out
+
+
 def topology(model):
     """Room, opening and reachability checks for one prepared plan."""
     rooms = model['rooms']
@@ -209,10 +227,27 @@ def topology(model):
     for a, b, oi in links:
         adj[a].append((b, oi))
         adj[b].append((a, oi))
+    # Other ways in: the M.S. bridges landing on a Connect deck, and on the ground the
+    # street frontage of a podium shop (an edge on the slab outline with no wall or glass on it).
+    seeds = [start] if start is not None else []
+    for br in model.get('bridges', []):
+        best, bd = None, 3.0
+        for i, room in enumerate(rooms):
+            if room['kind'] not in ('hall', 'terrace'):
+                continue
+            d = room['poly'].distance(Point(br['p']))
+            if d <= bd:
+                best, bd = i, d
+        if best is not None:
+            seeds.append(best)
+    street = []
+    if model.get('plan') == 'gnd':
+        street = _street_faces(model)
+        seeds.extend(street)
     reach = set()
-    if start is not None:
-        q = deque([start])
-        reach.add(start)
+    if seeds:
+        q = deque(seeds)
+        reach.update(seeds)
         while q:
             i = q.popleft()
             for j, _oi in adj[i]:
@@ -270,6 +305,8 @@ def topology(model):
         'flats': flats,
         'hall': rooms[start]['name'] if start is not None else '',
         'reachable': len(reach),
+        'street': [rooms[i]['name'] or rooms[i]['kind'] for i in street],
+        'bridges': len(model.get('bridges', [])),
         'labels': len(labels),
         'labels_assigned': len(labels) - len(missing),
         'ent_ok': ent_ok,

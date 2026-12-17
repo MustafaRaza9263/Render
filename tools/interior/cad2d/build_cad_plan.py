@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 
-from shapely import Point, box, make_valid, unary_union
+from shapely import Point, Polygon, box, make_valid, unary_union
 from shapely.ops import orient
 
 import cad2d
@@ -85,12 +85,16 @@ def explode(geom):
     return [g for g in cad2d._polys_of(make_valid(geom)) if g.area > 1e-4]
 
 
-def shaft_box(stair):
-    """Stair shaft in CAD metres (T3.json is already in the fitted frame)."""
+def shaft_box(stair, landing=True):
+    """Stair shaft in CAD metres (T3.json is already in the fitted frame).
+
+    landing=False leaves out landing A (the dA run on the enter side): in the CAD the stair opens straight onto the
+    corridor, so the CAD floor carries that landing and stairs.js does not draw it on CAD levels."""
     r = [c / 100.0 for c in stair['box']]
     ax = stair['ax']
-    lo = (stair['dA'] if stair['enter'] < 0 else stair['dB']) / 100.0
-    hi = (stair['dB'] if stair['enter'] < 0 else stair['dA']) / 100.0
+    dA = stair['dA'] if landing else 0
+    lo = (dA if stair['enter'] < 0 else stair['dB']) / 100.0
+    hi = (stair['dB'] if stair['enter'] < 0 else dA) / 100.0
     r[ax] -= lo
     r[2 + ax] += hi
     fx, fy = cad2d.CAD_FIT
@@ -361,6 +365,69 @@ def build_plan(model, stairs):
     }
 
 
+# Ground entrance (Imperial). The v1 street passage runs +u from the lobby through the CAD lobby wall (solid 1, u 2.94..3.10)
+# onto the podium ground, which is street level (1.22 m, 0.61 m above the lobby floor). The CAD draws that podium ground as
+# one hall face with the lobby, so on the ground plan everything beyond the wall is left to the street (GLB ground and
+# street collision), the wall is opened over the passage width with a lintel at the passage ceiling, and the two short
+# open runs of the wall line (past the end columns to the slab edge) are closed so the lobby has no open edge onto a floor
+# 0.61 m higher. The passage is narrowed from v1's v -6.71..-3.71 to stop 6 cm short of shear wall 22 (v -4.79..-2.78).
+ENTRY_RECT_CM = [150, -671, 300, -485]
+
+
+def ground_entry(plan, model, t3):
+    fx, fy = cad2d.CAD_FIT
+    gy = next(l['y'] for l in t3['levels'] if str(l['n']) == 'G')
+    head = int(round((t3['consts']['passTop'] - gy) * 100))
+    e = [c / 100.0 for c in ENTRY_RECT_CM]
+    e = box(e[0] - fx, e[1] - fy, e[2] - fx, e[3] - fy)
+    polys = [make_valid(Polygon([(r[i] / 100.0 - fx, r[i + 1] / 100.0 - fy) for i in range(0, len(r), 2)])) for r in (sd['r'] for sd in plan['solids'])]
+    # the lobby wall: the solid the passage's outer end line crosses
+    end = box(e.bounds[2] - 0.01, e.bounds[1], e.bounds[2] + 0.01, e.bounds[3])
+    hits = [i for i, pg in enumerate(polys) if pg.intersects(end)]
+    if not hits:
+        raise SystemExit('ground entry: no CAD wall across the passage end')
+    wi = max(hits, key=lambda i: polys[i].intersection(end).area)
+    w0, _, w1, _ = polys[wi].bounds
+    cut = box(e.bounds[0], e.bounds[1], w1 + 0.005, e.bounds[3])
+    solids = []
+    for sd, pg in zip(plan['solids'], polys):
+        if not pg.intersects(cut):
+            solids.append(sd)
+            continue
+        for piece in explode(pg.difference(cut)):
+            if piece.area > 0.002 and (ring := ring_of(list(orient(piece, 1).exterior.coords))):
+                solids.append({'r': ring, 'k': sd['k']})
+    # close the wall line past the end columns up to the slab edge
+    solid_u = unary_union(polys)
+    line = box(w0, -1e3, w1, 1e3).intersection(model['slab']).difference(solid_u).difference(cut)
+    closed = 0
+    for piece in explode(line):
+        if piece.area > 0.01 and (ring := ring_of(list(orient(piece, 1).exterior.coords))):
+            solids.append({'r': ring, 'k': 'wall'})
+            closed += 1
+    plan['solids'] = solids
+    plan['walls'] = [sd['r'] for sd in solids]
+    # floors: nothing beyond the wall line (street) and nothing under the passage (stairs-up floor boxes, cadplan.js)
+    street = box(w0, -1e3, 1e3, 1e3).union(e)
+    for key in ('flat', 'hall'):
+        keep = []
+        for poly in plan['floors'][key]:
+            rings = [[(r[i] / 100.0 - fx, r[i + 1] / 100.0 - fy) for i in range(0, len(r), 2)] for r in poly]
+            g = make_valid(Polygon(rings[0], rings[1:])).difference(street)
+            keep.extend(p for g2 in explode(g) if g2.area > 0.01 and (p := poly_of(g2)))
+        plan['floors'][key] = keep
+    # the opening: a lintel from the passage ceiling up, no frame, no leaf (not a door)
+    q = box(w0, e.bounds[1], w1, e.bounds[3])
+    um = (w0 + w1) / 2
+    plan['openings'].append({
+        'k': 'portal',
+        'a': cm_pair(um, e.bounds[1]), 'b': cm_pair(um, e.bounds[3]),
+        't': int(round((w1 - w0) * 100)), 'sill': 0, 'head': head, 'glass': 0,
+        'quad': ring_of(list(orient(q, 1).exterior.coords)),
+    })
+    return {'wall_cut': [round(w0 + fx, 2), round(w1 + fx, 2)], 'closures': closed, 'head_cm': head}
+
+
 def level_plan():
     out = [['G', 'gnd'], [6, 'f6']]
     out.extend([n, 'typ'] for n in range(7, 20))
@@ -401,7 +468,7 @@ def _area(ring):
 
 def main():
     t3 = json.loads(T3_PATH.read_text(encoding='utf-8'))
-    stairs = [shaft_box(s) for s in t3['stairs']]
+    stairs = [shaft_box(s, landing=False) for s in t3['stairs']]
     lifts = t3['plans']['typ']['lifts']
     plans = {}
     summary = {}
@@ -410,6 +477,12 @@ def main():
         model['struct_items'] = cad2d.struct_items(model['ents'])
         plan = build_plan(model, stairs)
         plan['lifts'] = lifts
+        if name == 'gnd':
+            print('ground entry', ground_entry(plan, model, t3))
+        if name == 'conn':
+            # the Connect GLB slab top is at level + 13 mm (typical floors: +-3 mm), 7 mm under the default 2 cm floor
+            # finish, which z-fights; lift the CAD floor to 4 cm (cadplan.js floorGeom)
+            plan['fin'] = 4
         ops = {}
         for op in plan['openings']:
             ops[op['k']] = ops.get(op['k'], 0) + 1
@@ -436,6 +509,7 @@ def main():
         'name': 'Imperial',
         'cadFit': [2.5, 12.5],
         'levelPlan': level_plan(),
+        'entry': {'rect': ENTRY_RECT_CM},
         'plans': plans,
     }
     bad = validate(doc)

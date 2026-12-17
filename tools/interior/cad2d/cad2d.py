@@ -36,6 +36,7 @@ CAD_FIT = (0.025, 0.125)
 _LIFT_CHAIN = 'hjgjklkijuljkl'
 _SKIP = re.compile(r'^(C-?\d+|\d?SW\d+[A-Z]?|Up|Dn|W/R|[DW]\.\d+|W\.\d+|V)$')
 _ENT = re.compile(r'^ENT\.?$')
+_BRIDGE = re.compile(r'PEDESTAL\s+BRIDGE', re.I)
 _DIM_PAIR = re.compile(
     r"""(\d+\s*'\s*-?\s*\d+\s*"?)\s*[xX×]\s*(\d+\s*'\s*-?\s*\d+\s*"?)"""
 )
@@ -400,6 +401,8 @@ def prepare(path, plan):
         'rooms': rms,
         'slab': slab(ents),
         'entrances': entrance_points(ents),
+        'bridges': bridge_points(ents),
+        'plan': plan,
     }
 
 
@@ -803,7 +806,29 @@ def _kind_of(raw):
         return 'lift'
     if re.search(r'Stair', raw, re.I):
         return 'stair'
+    # Service rooms and shafts on the lift lobby are not dwellings.
+    if re.search(r'Meter|Cable Room|Electric|Chhute|Chute|Duct|Fire Hose', raw, re.I):
+        return 'service'
     return 'flat'
+
+
+_FT_IN = re.compile(r"""(\d+)\s*'\s*-?\s*(\d+)?""")
+
+
+def dims_area(dims):
+    """Floor area (m2) written in a room label's 'W x L' feet-inch pair, or None."""
+    if not dims:
+        return None
+    parts = re.split(r'[xX×]', dims)
+    if len(parts) != 2:
+        return None
+    out = []
+    for part in parts:
+        m = _FT_IN.search(part)
+        if not m:
+            return None
+        out.append((int(m.group(1)) * 12 + int(m.group(2) or 0)) * 0.0254)
+    return out[0] * out[1]
 
 
 def room_labels(ents):
@@ -827,7 +852,7 @@ def room_labels(ents):
         if _ENT.match(raw):
             entrances.append({'text': raw, 'p': tuple(e['p'])})
             continue
-        if _SKIP.match(raw):
+        if _SKIP.match(raw) or _BRIDGE.search(raw):
             continue
         name, dims = _name_dims(raw)
         labels.append({
@@ -850,8 +875,9 @@ def rooms(ents, walls, struct, ops):
         if op['kind'] == 'doorway':
             segs.append(LineString([op['a'], op['b']]))
     segs.extend(lines(ents, {'TERRACE', 'SLAB', 'RAILING'}))
-    # Ground has no SLAB ring; close its rooms against the GLB plate.
-    if not any(e.get('layer') == 'SLAB' and e.get('pts') for e in ents):
+    # Ground has no SLAB ring (GLB plate) and Connect has two open SLAB chains broken at the
+    # bridge attachments: close the rooms against the slab outline in both cases.
+    if not has_closed_slab(ents):
         segs.extend(_lines_of(slab(ents).boundary))
     for poly in list(walls) + list(struct):
         if poly is not None and not poly.is_empty:
@@ -887,6 +913,22 @@ def rooms(ents, walls, struct, ops):
                     bd = d
                     best = i
             hit = best
+        # A label whose written size fits a neighbouring room far better than the room its
+        # insertion point fell in names the neighbour: the sheet sets small-room labels (baths,
+        # OPD cabins) just past the room's own wall.
+        want = dims_area(lab.get('dims'))
+        if want and hit is not None:
+            fit = lambda a: max(a, want) / max(min(a, want), 1e-6)
+            if fit(prepared[hit].area) > 2.0:
+                best, bf = None, None
+                for i, f in enumerate(prepared):
+                    if i == hit or f.distance(pt) > LABEL_NEAR:
+                        continue
+                    ff = fit(f.area)
+                    if ff <= 1.45 and (bf is None or ff < bf):
+                        best, bf = i, ff
+                if best is not None:
+                    hit = best
         if hit is not None:
             buckets[hit].append(lab)
             lab['face'] = hit
@@ -918,12 +960,25 @@ def rooms(ents, walls, struct, ops):
             L = 0.0 if inter.is_empty else float(inter.length)
             if L > 0.02:
                 shared[i][j] = shared[j][i] = L
+    plate = slab(ents)
+    plate_edge = plate.boundary.buffer(0.05)
     for r in rooms_out:
         if r['kind'] is None and r['poly'].area >= 6.0:
-            r['kind'] = 'flat'
+            poly = r['poly']
+            if not plate.covers(poly.representative_point()):
+                r['kind'] = 'void'      # beyond the slab edge: bridge deck or podium, not this floor
+            elif poly.boundary.intersection(plate_edge).length >= 0.25 * poly.length:
+                r['kind'] = 'terrace'   # open slab edge outside the glazing, no label: outdoor terrace
+            else:
+                r['kind'] = 'flat'
         # Service notes and glass callouts are not dwellings.
-        if r['label'] and re.match(r'^(Fire Hose|FULL GLASS|GLASS DOOR|G\.?\s*Chhute)$', r['label'], re.I):
+        if r['label'] and re.match(r'^(Fire Hose|FULL GLASS|GLASS DOOR|G\.?\s*Chhute)\b', r['label'], re.I):
             r['kind'] = 'void'
+        # The open deck round a Connect core: a large face named only by service notes.
+        if r['poly'].area >= 150.0 and all(lab['kind'] in ('void', 'service') for lab in r['labels']) \
+                and r['kind'] in (None, 'void', 'service', 'flat'):
+            r['kind'] = 'hall'
+            r['name'] = 'Open deck'
     changed = True
     while changed:
         changed = False
@@ -945,28 +1000,86 @@ def rooms(ents, walls, struct, ops):
     return rooms_out
 
 
-def slab(ents):
-    """Closed SLAB ring with at least 10 points. Ground falls back to the GLB slab."""
-    best = None
-    best_area = -1.0
+def _slab_rings(ents):
+    """SLAB polylines with at least 10 points: (closed rings, open chains)."""
+    closed, open_ = [], []
     for e in ents:
         if e.get('layer') != 'SLAB':
             continue
         ring = (e.get('pts') or [[]])[0]
         if len(ring) < 10:
             continue
-        if not e.get('closed') and _dist(ring[0], ring[-1]) > 1e-4:
-            continue
+        if e.get('closed') or _dist(ring[0], ring[-1]) <= 1e-4:
+            closed.append(ring)
+        else:
+            open_.append([tuple(p) for p in ring])
+    return closed, open_
+
+
+def _join_open(chains, max_gap=6.0):
+    """Chain open SLAB polylines end to start (either direction) into one ring, closing the
+    short gaps where the M.S. bridges attach (Connect). None when they do not close up."""
+    if not chains:
+        return None
+    rest = [list(c) for c in chains]
+    ring = rest.pop(0)
+    while rest:
+        end = ring[-1]
+        best = None
+        for i, c in enumerate(rest):
+            for rev in (False, True):
+                head = c[-1] if rev else c[0]
+                d = _dist(end, head)
+                if best is None or d < best[0]:
+                    best = (d, i, rev)
+        if best[0] > max_gap:
+            return None
+        c = rest.pop(best[1])
+        ring.extend(reversed(c) if best[2] else c)
+    if _dist(ring[0], ring[-1]) > max_gap:
+        return None
+    parts = _polys_of(make_valid(Polygon(ring)))
+    if not parts:
+        return None
+    return max(parts, key=lambda p: p.area)
+
+
+def has_closed_slab(ents):
+    closed, _open = _slab_rings(ents)
+    return bool(closed)
+
+
+def slab(ents):
+    """Closed SLAB ring with at least 10 points; else the open SLAB chains joined across their
+    bridge gaps; ground (no SLAB) falls back to the GLB slab."""
+    best = None
+    best_area = -1.0
+    closed, open_ = _slab_rings(ents)
+    for ring in closed:
         for p in _polys_of(make_valid(Polygon(ring))):
             if p.area > best_area:
                 best = p
                 best_area = p.area
+    if best is None and open_:
+        joined = _join_open(open_)
+        if joined is not None and joined.area > 100.0:
+            best = joined
     if best is not None:
         return orient(best, 1)
     ring = _DOC[1]['glb_slab']
     poly = orient(make_valid(Polygon(ring)), 1)
     parts = _polys_of(poly)
     return max(parts, key=lambda p: p.area)
+
+
+def bridge_points(ents):
+    """Insertion points of the 'M.S. PEDESTAL BRIDGE' notes (Connect): where a bridge lands
+    on the slab. They mark access, not rooms, and sit outside the slab."""
+    out = []
+    for e in ents:
+        if e.get('layer') in ('TEXT', 'TEXT -1') and 'p' in e and _BRIDGE.search(_norm_text(e.get('text'))):
+            out.append({'text': _norm_text(e.get('text')), 'p': tuple(e['p'])})
+    return out
 
 
 def entrance_points(ents):
