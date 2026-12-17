@@ -28,13 +28,22 @@ const HEAD = 2.9;                // roof head room clear height above the roof l
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
-/** Riser layout for one rise H with a target riser. */
-export function riserPlan(H, target) {
+/** Riser layout for one rise H with a target riser; onePair forces a single flight pair (no landing A mid-storey). */
+export function riserPlan(H, target, onePair = false) {
   const n0 = Math.max(4, Math.round(H / target));
-  const p = Math.ceil(n0 / 20);
+  const p = onePair ? 1 : Math.ceil(n0 / 20);
   const r = Math.max(2, Math.round(n0 / (2 * p)));
   return { p, r, e: H / (2 * p * r) };
 }
+
+/** True when level l is drawn from a CAD plan (manager.js applyCad): its floor slab covers the stair's landing A. */
+export function cadLevel(data, l) {
+  return !!(l && data.cadV === 2 && data.plans[l.plan] && data.plans[l.plan].cad);
+}
+
+// A storey up to this tall above a CAD level climbs in one flight pair: a second pair would hang its landing A over
+// the CAD corridor in mid-storey (the Connect floor, 4.88 m).
+const ONE_PAIR_H = 5.2;
 
 /** Per-stair layout, cached on data. */
 export function stairInfo(data) {
@@ -49,8 +58,9 @@ export function stairInfo(data) {
     const i1 = L.findIndex((l) => String(l.n) === String(st.to));
     const segs = [];
     for (let i = i0; i < i1; i++) {
-      const rp = riserPlan(L[i + 1].y - L[i].y, target);
-      segs.push({ y0: L[i].y, y1: L[i + 1].y, ...rp, T: Lb / (rp.r - 1) });
+      const H = L[i + 1].y - L[i].y;
+      const rp = riserPlan(H, target, cadLevel(data, L[i]) && H <= ONE_PAIR_H);
+      segs.push({ y0: L[i].y, y1: L[i + 1].y, ...rp, T: Lb / (rp.r - 1), cadTop: cadLevel(data, L[i + 1]) });
     }
     return {
       st, ax, ay, Lb,
@@ -263,8 +273,11 @@ function stringerSection(g) {
   return [[0, -W], [Lb, (e * Lb) / T - W], [Lb, r * e + STR_UP], [0, e + STR_UP]];
 }
 
-/** One flight pair: flights, stringers, mid landing B, the landing A it arrives at, nosings, balustrade, wall rails. */
-function pairParts(si, g, S, R) {
+/**
+ * One flight pair: flights, stringers, mid landing B, the landing A it arrives at, nosings, balustrade, wall rails.
+ * landA false leaves landing A out: the pair arrives at a CAD level whose floor slab already covers it.
+ */
+function pairParts(si, g, S, R, landA = true) {
   const { r, e, T } = g;
   const { Lb, c0, c1, cm, dA, dB } = si;
   const ln = lanes(si);
@@ -284,7 +297,7 @@ function pairParts(si, g, S, R) {
   for (const w of [wallDn, wellDn]) S.prism(str.map(F2), w[0], w[1]);
   // landings: B (mid) and A (arrival at the top of the pair), full shaft width
   S.box(Lb, Lb + dB, c0, c1, rise - LAND_T, rise);
-  S.box(-dA, 0, c0, c1, 2 * rise - LAND_T, 2 * rise);
+  if (landA) S.box(-dA, 0, c0, c1, 2 * rise - LAND_T, 2 * rise);
   // nosings on the landing edges at the top riser of each flight
   S.box(Lb - NOSE, Lb, cu[0], cu[1], rise - NOSE_T, rise);
   S.box(0, NOSE, cd[0], cd[1], 2 * rise - NOSE_T, 2 * rise);
@@ -347,22 +360,26 @@ export function buildStairs(data) {
   for (const si of stairInfo(data)) {
     const m = stairMatrix(si);
     const byKey = new Map();
-    for (const g of si.segs) {
-      const key = `${g.r}|${g.e.toFixed(5)}`;
+    const variant = (g, landA) => {
+      const key = `${g.r}|${g.e.toFixed(5)}|${landA ? 1 : 0}`;
       let v = byKey.get(key);
       if (!v) {
         const S = new Soup(), R = new Soup();
-        pairParts(si, g, S, R);
+        pairParts(si, g, S, R, landA);
         v = { stair: S.geometry(m), rail: R.geometry(m), bases: [] };
         byKey.set(key, v);
         variants.push(v);
       }
-      for (let j = 0; j < g.p; j++) v.bases.push(g.y0 + 2 * j * g.r * g.e);
+      return v;
+    };
+    for (const g of si.segs) {
+      for (let j = 0; j < g.p; j++) variant(g, !(g.cadTop && j === g.p - 1)).bases.push(g.y0 + 2 * j * g.r * g.e);
     }
     const S = new Soup(), Rr = new Soup(), W = new Soup();
     const ln = lanes(si);
-    // bottom slab under the whole shaft at the first stop, and the first newel
-    S.box(-si.dA, si.Lb + si.dB, si.c0, si.c1, si.yLo - LAND_T, si.yLo);
+    // bottom slab under the shaft at the first stop (landing A left to the CAD floor there), and the first newel
+    const lowCad = cadLevel(data, L.find((l) => Math.abs(l.y - si.yLo) < 0.01));
+    S.box(lowCad ? 0 : -si.dA, si.Lb + si.dB, si.c0, si.c1, si.yLo - LAND_T, si.yLo);
     const ru = ln.su > 0 ? ln.up[0] + STR_W / 2 : ln.up[1] - STR_W / 2;
     Rr.box(-RAIL_X - NEWEL / 2, -RAIL_X + NEWEL / 2, ru - NEWEL / 2, ru + NEWEL / 2, si.yLo, si.yLo + si.segs[0].e + RAIL_H - RAIL_R);
     // top stop: guard round the void above the last up flight (rail + balusters along the well and across the lane end)

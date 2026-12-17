@@ -185,7 +185,7 @@ function lobbyWalls(data, H, out, exits = null, kind = 'gnd') {
  * PASSAGE cells of the raster. The outer end stays open. Heights are relative to the lobby floor (instance y).
  * Pushes into the wall / floor / ceil lists.
  */
-function passageParts(data, grid, wall, floor, ceil) {
+export function passageParts(data, grid, wall, floor, ceil, ceiling = true) {
   const info = passageInfo(data);
   if (!info) return;
   const { nu, nv, a, u0, v0 } = grid;
@@ -211,7 +211,7 @@ function passageParts(data, grid, wall, floor, ceil) {
   const g = { u0, v0, nu, nv, a: new Uint8Array(nu * nv) };
   for (let k = 0; k < a.length; k++) if (a[k] === PASSAGE) g.a[k] = 1;
   const rects = greedyRects(g, 1);
-  if (rects.length) ceil.push(quads(rects, top, false));
+  if (ceiling && rects.length) ceil.push(quads(rects, top, false));
   // side walls: every PASSAGE cell edge that faces a WALL cell (the outer end faces APRON cells, so it stays open)
   const at = (i, j) => (i < 0 || j < 0 || i >= nu || j >= nv ? WALL : a[j * nu + i]);
   const T = PASS_WALL_T;

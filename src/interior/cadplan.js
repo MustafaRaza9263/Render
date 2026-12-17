@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { doorFrame, FRAME_T, planHeight } from './build.js';
+import { doorFrame, FRAME_T, planHeight, passageParts } from './build.js';
 
 // CAD v2 plan geometry. Wall and column prisms are the closed solids from the plan;
 // openings cut sill and lintel prisms out of that height and hang frames and glass on the same quad.
@@ -47,11 +47,14 @@ function shapeOf(poly) {
   return shape;
 }
 
-/** Floor plate at y = 0.02, facing up. CCW plan rings face down after rotateX(+90°), so the winding is flipped. */
-function floorGeom(poly) {
+/**
+ * Floor plate at y = fin (default 0.02), facing up. CCW plan rings face down after rotateX(+90°), so the winding is flipped.
+ * A plan whose GLB slab top sits above the level (Connect: +13 mm) carries its own finish height (plan.fin, cm).
+ */
+function floorGeom(poly, fin = 0.02) {
   const g = new THREE.ShapeGeometry(shapeOf(poly));
   g.rotateX(Math.PI / 2);
-  g.translate(0, 0.02, 0);
+  g.translate(0, fin, 0);
   g.computeVertexNormals();
   if (g.attributes.normal.getY(0) < 0) flipWinding(g);
   return g;
@@ -77,8 +80,10 @@ function pane(au, av, bu, bv, t, y0, y1) {
 }
 
 function mergeList(list) {
-  const geos = list.filter(Boolean);
+  let geos = list.filter(Boolean);
   if (!geos.length) return null;
+  // build.js pieces (passage) are non-indexed: merge everything non-indexed when the list is mixed
+  if (geos.some((g) => !g.index) && geos.some((g) => g.index)) geos = geos.map((g) => { if (!g.index) return g; const n = g.toNonIndexed(); g.dispose(); return n; });
   for (const g of geos) if (g.getAttribute('uv')) g.deleteAttribute('uv');
   let merged;
   try {
@@ -95,8 +100,9 @@ function mergeList(list) {
 /**
  * Merged geometries for one CAD plan kind.
  * { wall, col, frame, floor, ceil, hallFloor, hallCeil, glass, drawnDoors, lamps, signs }
+ * grid (the plan's walk grid) draws the ground entrance passage steps from the same cells the walker uses.
  */
-export function buildCadPlan(data, kind) {
+export function buildCadPlan(data, kind, grid = null) {
   const plan = data.plans[kind];
   const H = planHeight(data, kind);
   const wall = [];
@@ -112,7 +118,7 @@ export function buildCadPlan(data, kind) {
   for (const op of plan.openings) {
     const head = op.head * M;
     const sill = op.sill * M;
-    if (op.k === 'door' || op.k === 'doorway' || op.k === 'slider') {
+    if (op.k === 'door' || op.k === 'doorway' || op.k === 'slider' || op.k === 'portal') {
       const g = prism(op.quad, head, H);
       if (g) wall.push(g);
     } else if (op.k === 'window' || op.k === 'vent') {
@@ -131,10 +137,13 @@ export function buildCadPlan(data, kind) {
   }
   const floor = [];
   const hallFloor = [];
-  for (const poly of plan.floors.flat) floor.push(floorGeom(poly));
-  for (const poly of plan.floors.hall) hallFloor.push(floorGeom(poly));
+  const fin = (plan.fin ?? 2) * M;
+  for (const poly of plan.floors.flat) floor.push(floorGeom(poly, fin));
+  for (const poly of plan.floors.hall) hallFloor.push(floorGeom(poly, fin));
   const ceil = floor.map((g) => ceilGeom(g, H - 0.03));
   const hallCeil = hallFloor.map((g) => ceilGeom(g, H - 0.03));
+  // ground: the street passage floor and steps (no ceiling of its own: it runs inside the CAD lobby up to the portal)
+  if (kind === 'gnd' && grid) passageParts(data, grid, wall, hallFloor, hallCeil, false);
   return {
     wall: mergeList(wall),
     col: mergeList(col),

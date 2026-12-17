@@ -18,7 +18,7 @@ export function stripTowerGlb(obj, data) {
   const L = data.levels, bands = [];
   for (let i = 0; i < L.length - 1; i++) {
     const p = L[i].plan && data.plans[L[i].plan];
-    if (p && p.solid) bands.push([L[i].y + 0.05, L[i + 1].y - 0.2, L[i].plan, p.cad ? STRIP_IN_CAD : STRIP_IN]);
+    if (p && p.solid) bands.push([L[i].y + 0.05, L[i + 1].y - 0.2, L[i].plan, p.cad ? STRIP_IN_CAD : STRIP_IN, !!p.cad]);
   }
   if (!bands.length) return 0;
   const S = data.slab.map((x) => x / 100), n = S.length / 2;
@@ -67,6 +67,15 @@ export function stripTowerGlb(obj, data) {
     }
     return false;
   };
+  // CAD upper floors: a horizontal GLB face strictly inside the storey band (above the slab top, below the soffit) and in
+  // from the facade is a bulkhead or soffit step whose sides were stripped; left alone it hangs in mid-air over the CAD
+  // corridor (Connect: a facade_white band at +3.1 m). The ground band is left alone: the podium ground (street level) lies in it.
+  const flatStrip = (x, y, z) => {
+    const band = bands.find((b) => y > b[0] && y < b[1]);
+    if (!band || !band[4] || band[2] === 'gnd') return false;
+    const q = webToLocal(data.frame, x, z);
+    return inPoly(q.u, q.v) && edgeD(q.u, q.v) > band[3];
+  };
   const zfight = (A, B, C) => {
     const y = (A.y + B.y + C.y) / 3, band = bands.find((b) => y > b[0] && y < b[1]);
     if (!band || band[2] === 'pod') return false;
@@ -105,6 +114,12 @@ export function stripTowerGlb(obj, data) {
       const zfx = vert && !strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3) && zfight(a, b, c);
       if (zfx) zf++;
       if (vert && (zfx || strip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3))) dec[t] = 1;
+      else if (!vert && len > 1e-9 && Math.abs(e1.y / len) > 0.95 && Math.min(a.y, b.y, c.y) > 0 && flatStrip((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3)) {
+        // all three corners in the same band and inside the slab, not just the centroid
+        const yb = (y) => bands.find((bb) => y > bb[0] && y < bb[1]);
+        const ba = yb(a.y);
+        if (ba && ba === yb(b.y) && ba === yb(c.y)) dec[t] = 1;
+      }
       if (vert) { const ks = [key(a), key(b), key(c)]; for (const [p, q] of [[0, 1], [1, 2], [2, 0]]) { const ek = ks[p] < ks[q] ? ks[p] + '|' + ks[q] : ks[q] + '|' + ks[p]; if (!emap.has(ek)) emap.set(ek, []); emap.get(ek).push(t); } }
     }
     for (const ts of emap.values()) {
