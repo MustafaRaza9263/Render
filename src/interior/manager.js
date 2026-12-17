@@ -34,6 +34,32 @@ const LAMP_I = 6;          // candela (day; PR-D night: x1.5, warmer)
 const OUT_KIND = [[10, 9, 13], [18, 0, 60], [6, 0, 5]];   // 0 parking ceiling panel, 1 lamp post, 2 bollard
 const LAMP_DAY = new THREE.Color('#fff0dc'), LAMP_NIGHT = new THREE.Color('#ffd7a3'), LAMP_PARK = new THREE.Color('#f3f6fa');
 export const TOWER_IDS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const CAD_TOWERS = new Set(['T3']);
+const CAD_KINDS = new Set(['typ', 'f6', 'conn', 'gnd']);
+
+/** Overlay a CAD v2 plan file onto a v1 tower record. Internal ids stay T3; the display name is already on the record. */
+function applyCad(data, cad) {
+  for (const kind of Object.keys(cad.plans || {})) {
+    if (!CAD_KINDS.has(kind)) continue;
+    data.plans[kind] = cad.plans[kind];
+    data.plans[kind].cad = true;
+  }
+  for (const [n, kind] of cad.levelPlan || []) {
+    if (!CAD_KINDS.has(kind)) continue;
+    for (const level of data.levels) {
+      if (String(level.n) === String(n)) level.plan = kind;
+    }
+  }
+  data.cadV = 2;
+}
+
+function withCad(id, data, priority) {
+  if (!CAD_TOWERS.has(id)) return Promise.resolve(data);
+  return fetchJson(`models/seven/interior/cad/${id}.json`, { priority }).then((cad) => {
+    applyCad(data, cad);
+    return data;
+  });
+}
 
 function idle() {
   return new Promise((resolve) => {
@@ -101,6 +127,7 @@ export class InteriorManager {
     this.gates = [];
     for (const id of TOWER_IDS) {
       fetchJson(`models/seven/interior/${id}.json`, { priority: 3 })
+        .then((d) => withCad(id, d, 3))
         .then((d) => {
           const legs = entryLegs(d);
           if (!legs.length) return;
@@ -122,6 +149,7 @@ export class InteriorManager {
     rec.promise = fetchJson(`models/seven/interior/${id}.json`, { priority })
       .then(async (data) => {
         if (data.v !== DATA_V) throw new Error(`interior ${id}: data v${data.v}, expected v${DATA_V}`);
+        await withCad(id, data, priority);
         const ti = new TowerInterior(data, this.decks);
         this.root.add(ti.group);
         ti.group.visible = false;   // PR-8: hidden while it builds and its shaders compile (no blocking compile mid-walk)

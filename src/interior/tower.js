@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { loadFurniture } from './furniture.js';
 import { rasterPlan, cmRect, SHAFT } from './raster.js';
+import { rasterCadPlan } from './cadraster.js';
 import { cellVal, walkable } from './collide.js';
 import { buildPlan } from './build.js';
+import { buildCadPlan } from './cadplan.js';
 import { interiorMaterials } from './mats.js';
 import { buildStairs } from './stairs.js';
 import { PlanDoors } from './doors.js';
@@ -13,7 +15,7 @@ import { PlanSigns } from './signs.js';
 // InstancedMesh per (plan, material). Only the levels around the walker are written into the instances.
 
 const PLANS = ['bas', 'gnd', 'pod', 'typ', 'conn'];
-const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil', 'hallFloor', 'lobbyFloor', 'hallCeil', 'trim', 'fixture', 'feature', 'metal'];
+const MAT_KEYS = ['wall', 'col', 'liftDoor', 'frame', 'floor', 'ceil', 'hallFloor', 'lobbyFloor', 'hallCeil', 'trim', 'fixture', 'feature', 'metal', 'glass'];
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _bq = new THREE.Quaternion();
@@ -58,14 +60,22 @@ export class TowerInterior {
   async build(yieldFn) {
     const mats = interiorMaterials();
     const L = this.data.levels;
-    for (const kind of PLANS) {
+    // PLANS is only the preferred order. A tower can add a kind (Imperial floor 6) the constant does not list.
+    const kinds = [...new Set(L.map((l) => l.plan).filter(Boolean))];
+    kinds.sort((a, b) => {
+      const ia = PLANS.indexOf(a);
+      const ib = PLANS.indexOf(b);
+      return (ia < 0 ? PLANS.length : ia) - (ib < 0 ? PLANS.length : ib);
+    });
+    for (const kind of kinds) {
       if (!this.data.plans[kind]) continue;
       const levels = [];
       L.forEach((l, i) => { if (l.plan === kind) levels.push(i); });
       if (!levels.length) continue;
-      const grid = rasterPlan(this.data, kind);
+      const cad = !!this.data.plans[kind].cad;
+      const grid = cad ? rasterCadPlan(this.data, kind) : rasterPlan(this.data, kind);
       await yieldFn();
-      const geos = buildPlan(this.data, kind, grid, this.decks);
+      const geos = cad ? buildCadPlan(this.data, kind) : buildPlan(this.data, kind, grid, this.decks);
       const meshes = [];
       for (const key of MAT_KEYS) {
         const g = geos[key];
@@ -76,6 +86,7 @@ export class TowerInterior {
         mesh.frustumCulled = false;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
+        if (key === 'glass') mesh.renderOrder = 2;
         this.group.add(mesh);
         meshes.push(mesh);
       }

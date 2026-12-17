@@ -35,7 +35,17 @@ export function interiorMaterials() {
     fixture: new THREE.MeshStandardMaterial({ name: 'in_fixture', color: '#fffaf0', roughness: 0.4, metalness: 0, emissive: '#fff1de', emissiveIntensity: 2.2 }),
     feature: useEnv(detail(paneled(std({ polygonOffset: false, name: 'in_feature', color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0, map: D.stone, roughnessMap: D.polishR }), 1.2, 0.6), { map: 1.3, rough: 2 }), 1),
     metal: steel({ name: 'in_metal', color: '#c4c7c9', roughness: 0.3 }),
+    glass: new THREE.MeshStandardMaterial({
+      name: 'in_glass', color: 0x9fb8c8, transparent: true, opacity: 0.25,
+      roughness: 0.05, metalness: 0, depthWrite: false, side: THREE.DoubleSide,
+    }),
   };
+  // CAD wall and column faces sit on the GLB facade. The offset lets the facade win where they are coplanar.
+  for (const key of ['wall', 'col']) {
+    MATS[key].polygonOffset = true;
+    MATS[key].polygonOffsetFactor = 1;
+    MATS[key].polygonOffsetUnits = 1;
+  }
   // fixtures: always on (common areas), brighter and warmer at night; gypsum ceilings catch a little more spill
   const day = new THREE.Color('#fff4e6'), night = new THREE.Color('#ffe2bd');
   onNight((n) => {

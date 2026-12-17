@@ -17,7 +17,7 @@ const WIN_HEAD = 2.29;
 const FLOOR_FINISH = 0.02;
 const CEIL_GAP = 0.03;
 const COVERED = 0.7;    // a generated piece whose footprint is this much inside the GLB solids (or a DWG wall) is not drawn
-const FRAME_T = 0.2;    // door frame depth across the wall (the lintel is 0.16, so the frame stands 2 cm proud each side)
+export const FRAME_T = 0.2;    // door frame depth across the wall (the lintel is 0.16, so the frame stands 2 cm proud each side)
 const FRAME_W = 0.05;   // jamb / head width
 const FACADE_GAP = 0.05; // a DWG wall face that runs along a GLB solid (facade, core wall) is pulled this far back into the wall
 const LINE_T = 0.12;    // open DWG wall lines become strips this thick
@@ -339,7 +339,7 @@ function facadeOnly(data, kind, grid, raw) {
 
 /** Door frame: two jambs and a head, FRAME_T deep (Phase 3: or the host wall + 4 cm, plan.doorT), round the opening a-b
  * (metres), head at DOOR_HEAD. */
-function doorFrame(au, av, bu, bv, out, depth = FRAME_T) {
+export function doorFrame(au, av, bu, bv, out, depth = FRAME_T) {
   const L = Math.hypot(bu - au, bv - av);
   if (L < 0.3) return;
   const tu = (bu - au) / L, tv = (bv - av) / L, h = FRAME_W / 2;

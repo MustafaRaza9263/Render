@@ -12,12 +12,13 @@ import { FACADE_ZONE } from './raster.js';
  * Returns the number of triangles removed.
  */
 const STRIP_IN = FACADE_ZONE;
+const STRIP_IN_CAD = 0.40;
 export function stripTowerGlb(obj, data) {
   if (!obj || obj.userData.stripped) return 0;
   const L = data.levels, bands = [];
   for (let i = 0; i < L.length - 1; i++) {
     const p = L[i].plan && data.plans[L[i].plan];
-    if (p && p.solid) bands.push([L[i].y + 0.05, L[i + 1].y - 0.2, L[i].plan]);
+    if (p && p.solid) bands.push([L[i].y + 0.05, L[i + 1].y - 0.2, L[i].plan, p.cad ? STRIP_IN_CAD : STRIP_IN]);
   }
   if (!bands.length) return 0;
   const S = data.slab.map((x) => x / 100), n = S.length / 2;
@@ -29,7 +30,7 @@ export function stripTowerGlb(obj, data) {
     if (!band) return false;
     const q = webToLocal(data.frame, x, z);
     if (band[2] === 'pod') return q.u > lob[0] + 0.3 && q.u < lob[2] - 0.3 && q.v > lob[1] + 0.3 && q.v < lob[3] - 0.3;
-    return inPoly(q.u, q.v) && edgeD(q.u, q.v) > STRIP_IN;
+    return inPoly(q.u, q.v) && edgeD(q.u, q.v) > band[3];
   };
   // Run 3: in the facade band a GLB face lying within ZF (2 cm) of a parallel CAD wall face that covers it is dropped, so
   // the two can't z-fight (the CAD solid stays). CAD wall edges per solid plan, bucketed on a 1 m grid.

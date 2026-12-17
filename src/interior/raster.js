@@ -94,6 +94,22 @@ export function entryLegs(data) {
   return e.legs || [{ rect: e.rect, ax: e.ax, dir: e.dir }];
 }
 
+/**
+ * Ground entrance: the apron beyond the outer leg, then each passage leg.
+ * The first leg overlaps the lobby by one cell so a rect edge between cell centres
+ * never leaves a wall strip at the mouth. Shared by rasterPlan and rasterCadPlan.
+ */
+export function rasterLegs(g, data, plan) {
+  const legs = entryLegs(data);
+  if (!legs.length) return;
+  fillRect(g, apronRect(legs[legs.length - 1]), APRON);
+  legs.forEach((l, i) => {
+    const m = cmRect(l.rect);
+    if (i === 0) { if (l.dir > 0) m[l.ax] -= CELL; else m[2 + l.ax] += CELL; }
+    fillRect(g, m, PASSAGE);
+  });
+}
+
 /** The APRON strip (metres [u0, v0, u1, v1]) just beyond the outer end of the last leg. */
 export function apronRect(leg) {
   const m = cmRect(leg.rect);
@@ -209,7 +225,6 @@ export function rasterPlan(data, kind) {
     const glb = glbMask(data, kind, g), door = doorMask(plan, g), zone = dilate(edge, Math.round(FACADE_ZONE / CELL));
     for (let k = 0; k < g.a.length; k++) if (glb.a[k] && zone.a[k] && !door.a[k]) g.a[k] = WALL;
   }
-  if (legs.length) fillRect(g, apronRect(legs[legs.length - 1]), APRON);
   // PR-E: the parking-deck exits of the podium floors: the strip outside the lobby rect is APRON (walkable on the levels
   // whose exit it is, not drawn; the deck / interior hand-over zone)
   if (plan.exits) {
@@ -219,12 +234,7 @@ export function rasterPlan(data, kind) {
       if (m[2] > m[0] && m[3] > m[1]) fillRect(g, m, APRON);
     }
   }
-  legs.forEach((l, i) => {
-    const m = cmRect(l.rect);
-    // overlap the lobby by one cell so a rect edge falling between cell centres never leaves a wall strip at the mouth
-    if (i === 0) { if (l.dir > 0) m[l.ax] -= CELL; else m[2 + l.ax] += CELL; }
-    fillRect(g, m, PASSAGE);
-  });
+  if (kind === 'gnd') rasterLegs(g, data, plan);
   for (const st of plansStairs(data, kind)) fillRect(g, shaftRect(st), SHAFT);
   return g;
 }
