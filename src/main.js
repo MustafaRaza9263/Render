@@ -16,9 +16,14 @@ import { Foliage } from './vegetation.js';
 import { buildCompoundPlanting } from './props.js';
 import { stripTowerGlb } from './interior/gstrip.js';
 import './sheet.js';
+import { createPins } from './pins.js';
+import { createTour } from './tour.js';
+import { assetUrl } from './net.js';
 
 const params = new URLSearchParams(location.search);
 const SHOT = params.has('shot');
+const DEBUG = params.get('debug') === '1';
+if (!DEBUG) { const st = document.getElementById('stats'); if (st) st.hidden = true; }
 const PROCEDURAL = params.get('procedural') === '1';
 // PR-8: graphics tier. Order: ?q= > the walk settings pick (Low / Medium / High) > the tier measured by auto on an
 // earlier visit > the device guess. Stored as { pref: 'auto' | tier, auto: measured tier }.
@@ -211,6 +216,10 @@ let cityReady = false;
 let cityTask = null;
 let cityWant = false;
 let cityVisible = false;
+let satGround = null;
+let tour = null;
+let hero = null;
+let pins = null;
 
 function idle() {
   return new Promise((resolve) => {
@@ -248,6 +257,7 @@ function applyCityVis() {
   cityVisible = !!(cityWant && cityReady && cityRoot);
   if (cityRoot) cityRoot.visible = cityVisible;
   if (grassField) grassField.visible = !cityVisible;
+  if (satGround) satGround.setCity(cityVisible);
 }
 
 function paintCityBtn() {
@@ -302,6 +312,21 @@ function addLabel(name, x, y, z, side) {
   o.position.set(x, y, z);
   scene.add(o); labels.push(o);
 }
+let fvReadyResolve = () => {};
+let pendingDeep = null;
+const fvReady = new Promise((r) => { fvReadyResolve = r; });
+const TOWER_NAMES = { T1: 'Elite', T2: 'Oasis', T3: 'Imperial', T4: 'Alpha', T5: 'Harmony', T6: 'Cove', T7: 'Nexus' };
+/** 'Imperial' / 'imperial' / 'T3' -> 'T3' */
+function towerIdOf(q) {
+  if (!q) return null;
+  const k = q.trim().toLowerCase();
+  for (const [id, n] of Object.entries(TOWER_NAMES)) if (n.toLowerCase() === k || id.toLowerCase() === k) return id;
+  return null;
+}
+function applyDeepFloor(d) {
+  fvApi.pinFloor(d.id, d.floor, d.balcony).catch((err) => console.warn('deep link', err));
+}
+
 // Floor viewer: hover a floor from outside, click to pin it and open the plan card (lazy chunk, no idle cost)
 let fvApi = null;
 function startFloorViewer() {
@@ -310,7 +335,12 @@ function startFloorViewer() {
       camera, scene, canvas: renderer.domElement, requestRender, towers: realApi.towers,
       isWalking: () => !!(walk && (walk.active || walk.owns)),
       isBusy: () => gesturing || !!tween,
+      flyTo: (pos, tgt, fov, o = {}) => { if (tour && tour.active) tour.exit(false); flyTo(pos, tgt, fov, o); },
+      flyBack,
+      getMode: () => mode,
     });
+    fvReadyResolve(fvApi);
+    if (pendingDeep) { const d = pendingDeep; pendingDeep = null; applyDeepFloor(d); }
     window.__fv = fvApi;
   }).catch((err) => console.warn('floor viewer', err));
 }
@@ -447,6 +477,7 @@ function applyMode(name) {
   }
   M.carLights.color.setScalar(0.6 + n * 6);
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === name));
+  if (satGround) satGround.setNight(m.night);
   markShadows();
 }
 
@@ -464,7 +495,22 @@ const VIEWS = {
   bridge: { pos: [-8, 78.5, 58], tgt: [-22, 76, 40], fov: 50 },
 };
 let tween = null;
+// Sales PR-1: generic camera flight (reuses the view tween). save=true remembers the camera for "Back to Overview".
+let savedCam = null;
+function flyTo(pos, tgt, fov = camera.fov, { save = false, dur = 1.8 } = {}) {
+  hero = null;
+  if (save) savedCam = { pos: camera.position.clone(), tgt: controls.target.clone(), fov: camera.fov };
+  tween = { t: 0, dur, from: { pos: camera.position.clone(), tgt: controls.target.clone(), fov: camera.fov }, to: { pos: new THREE.Vector3(...pos), tgt: new THREE.Vector3(...tgt), fov } };
+  requestRender();
+}
+function flyBack() {
+  const s = savedCam || { pos: new THREE.Vector3(...VIEWS.aerial.pos), tgt: new THREE.Vector3(...VIEWS.aerial.tgt), fov: VIEWS.aerial.fov };
+  savedCam = null;
+  flyTo(s.pos.toArray(), s.tgt.toArray(), s.fov, { dur: 1.8 });
+}
 function goView(name, instant = false) {
+  hero = null;
+  if (tour && tour.active) tour.exit(false);
   const v = VIEWS[name]; if (!v) return;
   const to = { pos: new THREE.Vector3(...v.pos), tgt: new THREE.Vector3(...v.tgt), fov: v.fov };
   if (instant) { camera.position.copy(to.pos); controls.target.copy(to.tgt); camera.fov = to.fov; camera.updateProjectionMatrix(); controls.update(); }
@@ -477,6 +523,7 @@ function goView(name, instant = false) {
 // ---------------- UI ----------------
 document.querySelectorAll('#views button').forEach(b => b.onclick = () => goView(b.dataset.view));
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => applyMode(b.dataset.mode));
+$('#btn-orbit').addEventListener('click', () => { hero = null; });
 let labelsOn = params.get('labels') === '1';
 const setLabels = (on) => { labelsOn = on; document.body.classList.toggle('labels-off', !on); $('#btn-labels').classList.toggle('on', on); };
 $('#btn-labels').onclick = () => setLabels(!labelsOn);
@@ -748,13 +795,24 @@ function stats() {
 function loop(now) {
   queued = false;
   if (document.hidden) return;
-  clock.update(); const dt = Math.min(clock.getDelta(), 0.1);
+  clock.update(); const rawDt = clock.getDelta(); const dt = Math.min(rawDt, 0.1);
+  // camera flights advance on wall time (capped at 0.5 s) so they keep their intended duration on slow frames
+  const camDt = Math.min(rawDt, 0.5);
   U.uTime.value += dt;
   let moving = false;
   const walking = !!(walk && walk.owns);
   if (walking && walk.update(dt)) moving = true;
+  if (tour && tour.playing && tour.update(camDt)) { tween = null; moving = true; }
+  if (hero) {
+    hero.t = Math.min(1, hero.t + camDt / 2.5);
+    const e = 1 - Math.pow(1 - hero.t, 3);
+    camera.position.lerpVectors(hero.from.pos, hero.to.pos, e);
+    controls.target.lerpVectors(hero.from.tgt, hero.to.tgt, e);
+    if (hero.t >= 1) hero = null;
+    moving = true;
+  }
   if (tween) {
-    tween.t = Math.min(1, tween.t + dt / 1.6);
+    tween.t = Math.min(1, tween.t + camDt / (tween.dur || 1.6));
     const e = tween.t < 0.5 ? 4 * tween.t ** 3 : 1 - (-2 * tween.t + 2) ** 3 / 2;
     camera.position.lerpVectors(tween.from.pos, tween.to.pos, e);
     controls.target.lerpVectors(tween.from.tgt, tween.to.tgt, e);
@@ -796,6 +854,7 @@ function loop(now) {
     renderer.info.autoReset = false;
     if (params.get('post') === '0') { renderer.toneMapping = THREE.AgXToneMapping; renderer.render(scene, camera); } else composer.render(dt);
     labelRenderer.render(scene, camera);
+    if (pins) pins.update(camera);
     lastDraw = now || performance.now();
     acc = acc * 0.9 + dt * 1000 * 0.1;
     dirty = false;
@@ -847,9 +906,16 @@ if (!PROCEDURAL) {
     setLoad(1, 'Model failed to load');
     return;
   }
-  applyMode(params.get('mode') || 'day');
-  goView(params.get('view') || 'aerial', true);
+  const wantMode = (params.get('mode') || 'day').toLowerCase();
+  applyMode(MODES[wantMode] ? wantMode : 'day');
+  const wantView = (params.get('view') || 'aerial').toLowerCase();
+  goView(VIEWS[wantView] ? wantView : 'aerial', true);
   setLabels(labelsOn);
+  const deepTower = towerIdOf(params.get('tower'));
+  const deepFloor = parseInt(params.get('floor') || '', 10);
+  const deep = deepTower ? { id: deepTower, floor: Number.isFinite(deepFloor) ? deepFloor : 6, balcony: params.get('balcony') === '1' } : null;
+  const wantTour = params.get('tour') === '1';
+  setupSales({ deep, wantTour });
   if (params.get('orbit') === '1') { controls.autoRotate = true; $('#btn-orbit').classList.add('on'); }
   // Loader tracks asset readiness. Shader warmup runs while it fades out.
   setLoad(1, 'Ready');
@@ -883,3 +949,71 @@ if (!PROCEDURAL) {
   };
   requestAnimationFrame(chk);
 })();
+
+// ---------------- sales & marketing (PR-1) ----------------
+let salesStarted = false;
+function setupSales({ deep, wantTour }) {
+  if (salesStarted || PROCEDURAL) return;
+  salesStarted = true;
+  // satellite ground: lazy, after first paint
+  import('./site.js').then((m) => {
+    satGround = m.addSatelliteGround(scene, { url: assetUrl('textures/karachi-sat.webp'), onLoad: () => {
+      // the ground beyond the satellite disc takes the imagery's average tone so the radial fade has no colour step
+      if (fieldMat && !fieldMat.userData.satTint) {
+        fieldMat.userData.satTint = true;
+        // unlit: the satellite disc is an unlit shader, so a lit field would read lighter and draw a pale band at the fade
+        const plain = new THREE.MeshBasicMaterial({ color: '#8a8474' });
+        plain.onBeforeCompile = fieldMat.onBeforeCompile;
+        plain.customProgramCacheKey = () => 'fieldPlain';
+        grassField.material = fieldMat = plain;
+      }
+      requestRender();
+    } });
+    satGround.setNight(MODES[mode].night);
+    satGround.setCity(cityVisible);
+  }).catch((err) => console.warn('satellite', err));
+
+  pins = createPins({
+    scene, camera, controls, requestRender,
+    flyTo: (pos, tgt, fov) => { if (tour && tour.active) tour.exit(false); flyTo(pos, tgt, fov, { dur: 2.0 }); },
+    isWalking: () => !!(walk && (walk.active || walk.owns)),
+    onPick: () => { hero = null; },
+  });
+  const pinsBtn = $('#btn-pins');
+  const setPins = (on) => { pins.setOn(on); if (pinsBtn) { pinsBtn.classList.toggle('on', on); pinsBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); } };
+  setPins(params.get('pins') !== '0');
+  if (pinsBtn) pinsBtn.onclick = () => setPins(!pins.isOn());
+
+  const tourBtn = $('#btn-tour');
+  tour = createTour({
+    camera, controls, canvas: renderer.domElement, requestRender,
+    applyMode: (n) => applyMode(n), getMode: () => mode,
+    onStart: () => { hero = null; tween = null; controls.autoRotate = false; $('#btn-orbit').classList.remove('on'); if (tourBtn) tourBtn.classList.add('on'); if (fvApi && fvApi.balcony) fvApi.leaveBalcony(false); document.querySelector('.fv-back')?.classList.remove('on'); pins.hideCard(); },
+    onEnd: () => { if (tourBtn) tourBtn.classList.remove('on'); },
+  });
+  window.__tour = tour;
+  if (tourBtn) tourBtn.onclick = () => {
+    if (!tour.active) tour.start(0); else tour.exit(true);
+    tourBtn.classList.toggle('on', tour.active);
+    if (tour.active && window.matchMedia('(max-width: 768px)').matches) $('#sheet-close')?.click();
+  };
+
+  // deep link: tower + floor
+  if (deep) {
+    if (fvApi) applyDeepFloor(deep); else pendingDeep = deep;
+  }
+  if (wantTour) {
+    setTimeout(() => { if (tour && !tour.active) tour.start(0); }, 900);
+  } else if (!deep && !SHOT && params.get('intro') !== '0' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // gentle hero glide into the opening view
+    const to = { pos: camera.position.clone(), tgt: controls.target.clone() };
+    const dir = to.pos.clone().sub(to.tgt);
+    const from = { pos: to.tgt.clone().add(dir.multiplyScalar(1.16)).add(new THREE.Vector3(0, 26, 0)), tgt: to.tgt.clone() };
+    camera.position.copy(from.pos);
+    hero = { t: 0, from, to };
+    const cancel = () => { hero = null; };
+    renderer.domElement.addEventListener('pointerdown', cancel, { once: true });
+    renderer.domElement.addEventListener('wheel', cancel, { once: true, passive: true });
+    requestRender();
+  }
+}
