@@ -6,7 +6,10 @@ import { buildPlan } from './planSvg.js';
 const plural = (n) => (n === 1 ? '' : 's');
 const flatNo = (floor, no) => String(floor * 100 + no).padStart(4, '0');
 
-export function createPlanCard({ map, onClose, floorLabel, step, openType }) {
+// Sales contact for the WhatsApp inquiry. Leave empty to let the visitor pick the chat; set e.g. '923001234567' (country code, no +).
+export const SALES_WHATSAPP_NUMBER = '';
+
+export function createPlanCard({ map, onClose, floorLabel, step, openType, onView, getMode = () => 'day' }) {
   const root = document.createElement('aside');
   root.className = 'fv-card';
   root.setAttribute('role', 'dialog');
@@ -32,7 +35,14 @@ export function createPlanCard({ map, onClose, floorLabel, step, openType }) {
       <div class="fv-legend-h"></div>
       <div class="fv-legend" role="list"></div>
       <p class="fv-note"></p>
-    </div>`;
+    </div>
+    <footer class="fv-actions">
+      <button type="button" class="fv-act fv-act-view"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>View From This Floor</span></button>
+      <div class="fv-act-row">
+        <button type="button" class="fv-act fv-act-share"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4l4 4M5 13v5a2 2 0 002 2h10a2 2 0 002-2v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Share Floor</span></button>
+        <a class="fv-act fv-act-wa" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 00-7.5 13.4L3.4 20.6l4.1-1.1A8.8 8.8 0 1012 3.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 8.2c.3-.1.6 0 .8.4l.7 1.5c.1.3.1.5-.1.7l-.5.6c.6 1.2 1.6 2.1 2.8 2.7l.6-.6c.2-.2.5-.2.7-.1l1.5.7c.4.2.5.5.4.8-.3.9-1.2 1.4-2.1 1.2-2.6-.5-4.9-2.7-5.6-5.3-.2-.9.2-1.9.8-2.6z" fill="currentColor"/></svg><span>Inquire on WhatsApp</span></a>
+      </div>
+    </footer>`;
   document.body.appendChild(root);
   const $ = (q) => root.querySelector(q);
   const els = { eyebrow: $('.fv-eyebrow'), h: $('.fv-h'), sub: $('.fv-sub'), plan: $('.fv-plan'), tip: $('.fv-tip'), skel: $('.fv-skel'), legend: $('.fv-legend'), legendH: $('.fv-legend-h'), note: $('.fv-note'), wrap: $('.fv-planwrap') };
@@ -119,6 +129,7 @@ export function createPlanCard({ map, onClose, floorLabel, step, openType }) {
     const lv = map.towers[sel.id].levels;
     root.querySelector('[data-d="1"]').disabled = sel.n >= lv[lv.length - 1].n;
     root.querySelector('[data-d="-1"]').disabled = sel.n <= lv[0].n;
+    syncActions();
     return render(sel);
   }
   function close() {
@@ -129,6 +140,38 @@ export function createPlanCard({ map, onClose, floorLabel, step, openType }) {
   }
 
   $('.fv-x').addEventListener('click', close);
+
+  // ---- sales actions (PR-1) ----
+  const shareBtn = $('.fv-act-share'), waLink = $('.fv-act-wa');
+  function floorLink(sel) {
+    const u = new URL(location.href);
+    for (const k of ['tower', 'floor', 'mode', 'balcony', 'tour', 'view', 'shot', 'ui', 'fv']) u.searchParams.delete(k);
+    u.searchParams.set('tower', map.towers[sel.id].name);
+    u.searchParams.set('floor', String(sel.n));
+    u.searchParams.set('mode', getMode());
+    return u.toString();
+  }
+  function syncActions() {
+    if (!cur) return;
+    const name = map.towers[cur.id].name;
+    const text = `Hi, I'm interested in ${name} — Floor ${cur.n} at The Seven.`;
+    waLink.href = 'https://wa.me/' + (SALES_WHATSAPP_NUMBER || '') + '?text=' + encodeURIComponent(text);
+  }
+  $('.fv-act-view').addEventListener('click', () => { if (cur && onView) onView({ ...cur, name: map.towers[cur.id].name }); });
+  let shareTimer = 0;
+  shareBtn.addEventListener('click', async () => {
+    if (!cur) return;
+    const link = floorLink(cur);
+    let ok = false;
+    try { await navigator.clipboard.writeText(link); ok = true; } catch {
+      try { const ta = document.createElement('textarea'); ta.value = link; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch { ok = false; }
+    }
+    const label = shareBtn.querySelector('span');
+    label.textContent = ok ? 'Link copied' : 'Copy failed';
+    shareBtn.classList.toggle('done', ok);
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => { label.textContent = 'Share Floor'; shareBtn.classList.remove('done'); }, 1800);
+  });
   root.querySelectorAll('.fv-step .fv-btn').forEach((b) => b.addEventListener('click', () => { if (cur) step(cur.id, cur.n, +b.dataset.d); }));
   window.addEventListener('keydown', (e) => {
     if (!shown || document.querySelector('.fv-lightbox.on')) return;
@@ -146,5 +189,12 @@ export function createPlanCard({ map, onClose, floorLabel, step, openType }) {
     h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
   }
 
-  return { open, close, get isOpen() { return shown; }, flatNo };
+  /** Close the sheet but keep the floor pinned (used by "View From This Floor"). */
+  function hide() {
+    if (!shown) return;
+    shown = false; token++;
+    root.classList.remove('on');
+  }
+
+  return { open, close, hide, get isOpen() { return shown; }, flatNo };
 }
