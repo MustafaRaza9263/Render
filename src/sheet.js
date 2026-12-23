@@ -26,7 +26,7 @@ minBtn?.addEventListener('click', () => {
 });
 
 function syncPressed() {
-  document.querySelectorAll('#views button, #modes button, #btn-labels, #btn-orbit, #btn-city').forEach((b) => {
+  document.querySelectorAll('#views button, #modes button, #mapstyle button, #btn-labels, #btn-orbit').forEach((b) => {
     b.setAttribute('aria-pressed', b.classList.contains('on') ? 'true' : 'false');
   });
   const on = views?.querySelector('button.on');

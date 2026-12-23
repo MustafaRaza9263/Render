@@ -69,8 +69,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f12;font-family:"H
 #ui #views:has(button[data-view="top"].on) .view-thumb{transform:translate3d(calc(100% + 3px),calc(100% + 3px),0)}
 #ui #views:has(button[data-view="iso"].on) .view-thumb{transform:translate3d(0,calc(200% + 6px),0)}
 #ui #views:has(button[data-view="street"].on) .view-thumb{transform:translate3d(calc(100% + 3px),calc(200% + 6px),0)}
-#ui #views:has(button[data-view="courtyard"].on) .view-thumb{transform:translate3d(0,calc(300% + 9px),0)}
-#ui #views:has(button[data-view="bridge"].on) .view-thumb{transform:translate3d(calc(100% + 3px),calc(300% + 9px),0)}
+#ui #views:has(button[data-view="bridge"].on) .view-thumb{transform:translate3d(0,calc(300% + 9px),0)}
+#ui #views:has(button[data-view="karachi"].on) .view-thumb{transform:translate3d(calc(100% + 3px),calc(300% + 9px),0)}
 #ui .group.toggles{flex-direction:column;flex-wrap:nowrap;padding:0;border-radius:12px;background:rgba(118,118,128,.18);overflow:hidden}
 #ui .group.toggles button{
   position:relative;display:flex;align-items:center;width:100%;min-height:36px;
@@ -477,10 +477,30 @@ body.walking #ui{opacity:0;visibility:hidden;pointer-events:none;transition:opac
 @media (max-width: 768px) and (max-height: 520px) and (min-width: 640px),
        ((pointer: coarse) and (max-height: 520px) and (min-width: 640px)),
        ((max-height: 480px) and (max-width: 960px) and (min-width: 640px)) {
-  #ui #btn-city{grid-column:1;grid-row:5}
-  #ui #btn-pins{grid-column:2;grid-row:5;border-radius:14px;background:rgba(118,118,128,.2);box-shadow:none}
+
   .sheet-label.tour{display:none}
   #ui #btn-tour{grid-column:1;grid-row:6;margin-bottom:0}
   #ui #btn-walk{grid-column:2;grid-row:6}
   #ui .walk-btn{grid-column:auto}
 }
+
+/* ---- Mapbox 3D host & Map Style toggle ---- */
+#map{position:fixed;inset:0;width:100%;height:100%}
+body.walking #map{visibility:hidden;pointer-events:none}
+#ui #mapstyle.group{position:relative;flex-wrap:nowrap}
+#ui #mapstyle .seg-thumb{
+  display:block;position:absolute;z-index:0;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 2);
+  border-radius:8px;background:#d8b86a;box-shadow:0 1px 3px rgba(0,0,0,.25);
+  transition:transform .28s cubic-bezier(.22,1.15,.36,1);pointer-events:none;
+}
+#ui #mapstyle button{position:relative;z-index:1;flex:1;min-height:30px;padding:0 6px;border-radius:8px;font-size:12px;color:rgba(255,255,255,.76)}
+#ui #mapstyle button.on{background:transparent;color:#1a1408;font-weight:600}
+#ui #mapstyle button:hover{color:#fff}
+#ui #mapstyle button.on:hover{color:#1a1408}
+#ui #mapstyle:has(button[data-mapstyle="satellite"].on) .seg-thumb{transform:translate3d(100%,0,0)}
+.mapboxgl-ctrl-group{background:rgba(22,20,18,.72)!important;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.12)!important;border-radius:12px!important;box-shadow:0 8px 24px rgba(0,0,0,.35)!important;overflow:hidden}
+.mapboxgl-ctrl-group button{background:transparent!important;border-color:rgba(255,255,255,.1)!important}
+.mapboxgl-ctrl-group button:hover{background:rgba(216,184,106,.2)!important}
+.mapboxgl-ctrl-icon{filter:invert(1) brightness(1.1)}
+.mapboxgl-ctrl-attrib{background:rgba(16,15,13,.55)!important;color:rgba(255,255,255,.65)!important;font-size:10px!important;border-radius:8px 0 0 0!important}
+.mapboxgl-ctrl-attrib a{color:rgba(255,255,255,.75)!important}
