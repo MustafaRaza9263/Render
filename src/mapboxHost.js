@@ -188,7 +188,7 @@ export function createMapboxHost({
     if (!btn) return;
     applyNavMode(btn.dataset.navmode);
   });
-  container.appendChild(modeToggleBtn);
+  map.getContainer().appendChild(modeToggleBtn);
 
   // Prevent context menu on canvas so right-click drag pans smoothly in Orbit mode
   canvasEl.addEventListener('contextmenu', (e) => {
