@@ -152,6 +152,146 @@ export function createMapboxHost({
   // Compact navigation compass/zoom in bottom-right (away from our left control panel and right floor card)
   map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
+  // --- Full 3D Orbit + Pan Controls (matches Three.js OrbitControls feel) ---
+  // In 'orbit' mode (default): Left-drag = 360° Rotate + Tilt Up/Down (0..85°), Right-drag / Shift+Left-drag / Middle-drag = Pan across Karachi.
+  // In 'pan' mode: Mapbox native Left-drag = Pan, Right-drag = Rotate + Tilt.
+  // Users can also toggle Orbit / Pan with one click on the bottom-right pill.
+  let navMode = 'orbit';
+  const canvasEl = map.getCanvas();
+
+  function applyNavMode(mode) {
+    navMode = mode === 'pan' ? 'pan' : 'orbit';
+    if (navMode === 'orbit') {
+      map.dragPan.disable();
+      map.dragRotate.disable();
+      canvasEl.style.cursor = 'grab';
+    } else {
+      map.dragPan.enable();
+      map.dragRotate.enable();
+      canvasEl.style.cursor = '';
+    }
+    if (modeToggleBtn) {
+      modeToggleBtn.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('on', b.dataset.navmode === navMode);
+      });
+    }
+  }
+
+  // Compact Orbit / Pan toggle pill next to the bottom-right compass
+  const modeToggleBtn = document.createElement('div');
+  modeToggleBtn.className = 'mb-nav-mode';
+  modeToggleBtn.innerHTML =
+    '<button type="button" data-navmode="orbit" class="on" title="Left-drag orbits & tilts (Right-drag pans)">Orbit</button>' +
+    '<button type="button" data-navmode="pan" title="Left-drag pans map (Right-drag rotates)">Pan</button>';
+  modeToggleBtn.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-navmode]');
+    if (!btn) return;
+    applyNavMode(btn.dataset.navmode);
+  });
+  container.appendChild(modeToggleBtn);
+
+  // Prevent context menu on canvas so right-click drag pans smoothly in Orbit mode
+  canvasEl.addEventListener('contextmenu', (e) => {
+    if (navMode === 'orbit') e.preventDefault();
+  });
+
+  // Custom smooth pointer handler for Orbit mode (desktop mouse + 1-finger touch orbit)
+  let dragKind = null; // 'orbit' | 'pan' | null
+  let dragPointerId = null;
+  let lastX = 0, lastY = 0;
+  let moved = false;
+  let velBearing = 0, velPitch = 0;
+  let inertiaRaf = 0;
+  const activeTouches = new Set();
+
+  function stopInertia() {
+    if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = 0; }
+    velBearing = 0;
+    velPitch = 0;
+  }
+
+  function runInertia() {
+    if (Math.abs(velBearing) < 0.02 && Math.abs(velPitch) < 0.02) {
+      inertiaRaf = 0;
+      return;
+    }
+    if (isActive() && !dragKind) {
+      map.jumpTo({
+        bearing: map.getBearing() + velBearing,
+        pitch: Math.max(0, Math.min(85, map.getPitch() + velPitch)),
+      });
+      velBearing *= 0.88;
+      velPitch *= 0.88;
+      inertiaRaf = requestAnimationFrame(runInertia);
+    } else {
+      inertiaRaf = 0;
+    }
+  }
+
+  canvasEl.addEventListener('pointerdown', (e) => {
+    if (navMode !== 'orbit' || !isActive()) return;
+    if (e.pointerType === 'touch') {
+      activeTouches.add(e.pointerId);
+      if (activeTouches.size > 1) {
+        // Let Mapbox handle 2-finger pinch/zoom/pan natively
+        dragKind = null;
+        dragPointerId = null;
+        return;
+      }
+    }
+    stopInertia();
+    const isPan = e.button === 2 || e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey));
+    if (e.button !== 0 && !isPan) return;
+    dragKind = isPan ? 'pan' : 'orbit';
+    dragPointerId = e.pointerId;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    moved = false;
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (navMode !== 'orbit' || !dragKind || e.pointerId !== dragPointerId) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    if (!moved && Math.hypot(dx, dy) < 3) return;
+    if (!moved) {
+      moved = true;
+      canvasEl.style.cursor = 'grabbing';
+      stopAuto();
+    }
+    lastX = e.clientX;
+    lastY = e.clientY;
+
+    if (dragKind === 'orbit') {
+      const dBearing = -dx * 0.32;
+      const dPitch = -dy * 0.28;
+      velBearing = dBearing * 0.65;
+      velPitch = dPitch * 0.65;
+      map.jumpTo({
+        bearing: map.getBearing() + dBearing,
+        pitch: Math.max(0, Math.min(85, map.getPitch() + dPitch)),
+      });
+    } else if (dragKind === 'pan') {
+      map.panBy([-dx, -dy], { duration: 0, animate: false });
+    }
+  });
+
+  function endDrag(e) {
+    if (e.pointerType === 'touch') activeTouches.delete(e.pointerId);
+    if (e.pointerId !== dragPointerId) return;
+    const wasOrbit = dragKind === 'orbit' && moved;
+    dragKind = null;
+    dragPointerId = null;
+    if (navMode === 'orbit') canvasEl.style.cursor = 'grab';
+    if (wasOrbit && (Math.abs(velBearing) > 0.08 || Math.abs(velPitch) > 0.08)) {
+      inertiaRaf = requestAnimationFrame(runInertia);
+    }
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  applyNavMode('orbit');
+
   let mapRenderer = null;
   const mapCamera = new THREE.Camera();
   mapCamera.matrixAutoUpdate = false;

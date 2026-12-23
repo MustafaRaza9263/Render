@@ -504,3 +504,40 @@ body.walking #map{visibility:hidden;pointer-events:none}
 .mapboxgl-ctrl-icon{filter:invert(1) brightness(1.1)}
 .mapboxgl-ctrl-attrib{background:rgba(16,15,13,.55)!important;color:rgba(255,255,255,.65)!important;font-size:10px!important;border-radius:8px 0 0 0!important}
 .mapboxgl-ctrl-attrib a{color:rgba(255,255,255,.75)!important}
+
+
+/* Orbit / Pan quick toggle pill next to Mapbox NavigationControl */
+.mb-nav-mode {
+  position: fixed;
+  right: 54px;
+  bottom: 24px;
+  z-index: 6;
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: rgba(18, 17, 15, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.mb-nav-mode button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(244, 241, 234, 0.72);
+  font: 500 11.5px/1 'Inter', system-ui, sans-serif;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.mb-nav-mode button:hover {
+  color: #fff;
+}
+.mb-nav-mode button.on {
+  background: #d8b56b;
+  color: #16130d;
+  font-weight: 600;
+}
