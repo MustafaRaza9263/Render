@@ -263,7 +263,10 @@ export function createMapboxHost({
     lastY = e.clientY;
 
     if (dragKind === 'orbit') {
-      const dBearing = -dx * 0.32;
+      // Match Three.js OrbitControls: dragging right moves the camera left around the target, so the front face
+      // follows the cursor. Mapbox bearing is the compass direction facing 'up'; moving the camera left increases it.
+      // Dragging down raises the camera (more top-down) = lower pitch; dragging up lowers it = higher pitch.
+      const dBearing = dx * 0.32;
       const dPitch = -dy * 0.28;
       velBearing = dBearing * 0.65;
       velPitch = dPitch * 0.65;

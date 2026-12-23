@@ -586,6 +586,8 @@ function walkHost() {
     camera: walkCamera,
     controls: dummyControls,
     domElement: walkRenderer.domElement,
+    canvas: walkRenderer.domElement,
+    renderer: walkRenderer,
     M,
     towers: realApi.towers,
     real: realApi,
