@@ -32,8 +32,8 @@ function assetPipeline() {
       if (!publicDir || !existsSync(publicDir)) return;
       // generated binary (committed as text, tools/podium/podium.bin.gz.b64): decode before hashing public/
       ensurePodiumBin(pathToFileURL(root.endsWith(sep) ? root : root + sep));
-      // decode base64-committed static images (textures/karachi-sat.webp, og-seven.jpg) before hashing public/
-      for (const b64Rel of ['textures/karachi-sat.webp.b64', 'og-seven.jpg.b64']) {
+      // decode base64-committed static images (og-seven.jpg) before hashing public/
+      for (const b64Rel of ['og-seven.jpg.b64']) {
         const src = join(publicDir, b64Rel);
         const dst = src.slice(0, -4);
         if (existsSync(src)) writeFileSync(dst, Buffer.from(readFileSync(src, 'utf8').trim(), 'base64'));
@@ -54,7 +54,7 @@ function assetPipeline() {
     },
     closeBundle() {
       const dist = join(root, outDir);
-      for (const b64Rel of ['textures/karachi-sat.webp.b64', 'og-seven.jpg.b64']) {
+      for (const b64Rel of ['og-seven.jpg.b64']) {
         const f = join(dist, b64Rel);
         if (existsSync(f)) unlinkSync(f);
       }

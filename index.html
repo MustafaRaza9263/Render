@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div id="map"></div></div>
   <div id="loader">
     <div class="brand"><span class="seven">7</span><span class="word">S E V E N</span></div>
     <div class="bar"><div id="bar-fill"></div></div>
@@ -74,6 +74,12 @@
               <button data-mode="dusk">Dusk</button>
               <button data-mode="night">Night</button>
             </div>
+            <div class="sheet-label mapstyle">Map</div>
+            <div class="group" id="mapstyle" role="group" aria-label="Map style">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button data-mapstyle="standard" class="on">3D Map</button>
+              <button data-mapstyle="satellite">3D Satellite</button>
+            </div>
             <div class="sheet-label view">View</div>
             <div class="group" id="views" role="group" aria-label="Camera view">
               <span class="view-thumb" aria-hidden="true"></span>
@@ -83,15 +89,14 @@
               <button data-view="top">Top</button>
               <button data-view="iso">Isometric</button>
               <button data-view="street">Street level</button>
-              <button data-view="courtyard">Courtyard look-up</button>
               <button data-view="bridge">Skybridge</button>
+              <button data-view="karachi">Karachi</button>
             </div>
             <div class="sheet-label display">Display</div>
             <div class="group toggles" role="group" aria-label="Display">
               <button type="button" id="btn-labels">Labels</button>
               <button type="button" id="btn-orbit">Auto-orbit</button>
-              <button type="button" id="btn-city" aria-pressed="false"><span class="sw-name">City</span></button>
-              <button type="button" id="btn-pins" class="on" aria-pressed="true">Pins</button>
+
             </div>
             <div class="sheet-label tour">Experience</div>
             <button type="button" class="walk-btn tour-btn" id="btn-tour">
