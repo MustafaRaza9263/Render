@@ -469,3 +469,18 @@ body.walking #ui{opacity:0;visibility:hidden;pointer-events:none;transition:opac
   #btn-city.busy .sw-name::after{animation:none}
   #ui .walk-btn.busy .walk-go{animation:none}
 }
+
+/* ---- sales PR-1: guided tour button ---- */
+#ui .tour-btn{margin-bottom:8px}
+#ui .tour-btn.on{box-shadow:inset 0 0 0 1px rgba(216,184,106,.95),0 6px 20px rgba(216,184,106,.2)}
+#stats[hidden]{display:none}
+@media (max-width: 768px) and (max-height: 520px) and (min-width: 640px),
+       ((pointer: coarse) and (max-height: 520px) and (min-width: 640px)),
+       ((max-height: 480px) and (max-width: 960px) and (min-width: 640px)) {
+  #ui #btn-city{grid-column:1;grid-row:5}
+  #ui #btn-pins{grid-column:2;grid-row:5;border-radius:14px;background:rgba(118,118,128,.2);box-shadow:none}
+  .sheet-label.tour{display:none}
+  #ui #btn-tour{grid-column:1;grid-row:6;margin-bottom:0}
+  #ui #btn-walk{grid-column:2;grid-row:6}
+  #ui .walk-btn{grid-column:auto}
+}
