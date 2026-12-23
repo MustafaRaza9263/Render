@@ -198,7 +198,7 @@ export function initFloorViewer(host) {
     setHover(null);
     host.requestRender();
     if (!ui) ui = import('./plancard.js').then((m) => m.createPlanCard({
-      map: state.map, onClose: unpin, floorLabel,
+      map: state.map, onClose: unpin, floorLabel, onView: viewFromFloor, getMode: () => (host.getMode ? host.getMode() : 'day'),
       step: (id, n, dir) => { const lv = state.towers[id].levels; const k = lv.findIndex((l) => l.n === n) + dir; if (k >= 0 && k < lv.length) pin(selFor(id, lv[k].n)); },
       openType: (t) => import('./lightbox.js').then((m2) => m2.openLightbox(t, state.map)).catch((err) => console.warn('lightbox', err)),
     }));
@@ -214,10 +214,69 @@ export function initFloorViewer(host) {
     host.requestRender();
   }
 
+  // ---- "View From This Floor" (sales PR-1) ----
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'fv-back';
+  back.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Back to Overview</span><b class="fv-back-t"></b>';
+  document.body.appendChild(back);
+  let balcony = null;   // { id, n } while the balcony view is showing
+  const CX = 16, CZ = -6;   // compound centre
+  /** Camera just outside the tower hull on the side facing away from the compound, at eye height, looking outward. */
+  function balconyPose(id, n) {
+    const tw = state.towers[id];
+    const lv = tw.levels.find((l) => l.n === n) || tw.levels[0];
+    const cx = tw.m.frame.cx, cz = tw.m.frame.cz;
+    let dx = cx - CX, dz = cz - CZ;
+    const L = Math.hypot(dx, dz);
+    if (L < 4) { dx = 0; dz = 1; } else { dx /= L; dz /= L; }
+    // distance from the tower centre to its hull along (dx, dz): farthest hull vertex projected on the direction
+    let ext = 0;
+    for (const [x, z] of tw.web) ext = Math.max(ext, (x - cx) * dx + (z - cz) * dz);
+    const d = ext + 7;
+    const y = lv.y + 1.6;
+    return { pos: [cx + dx * d, y, cz + dz * d], tgt: [cx + dx * (d + 400), y - 4, cz + dz * (d + 400)], fov: 60 };
+  }
+  function viewFromFloor(sel) {
+    if (!host.flyTo) return;
+    balcony = { id: sel.id, n: sel.n };
+    if (ui) ui.then((c) => { c.hide(); });
+    // keep the gold floor band on the chosen floor
+    state.pinned = selFor(sel.id, sel.n);
+    placeBand(pinBand, state.pinned);
+    const pose = balconyPose(sel.id, sel.n);
+    host.flyTo(pose.pos, pose.tgt, pose.fov, { save: true, balcony: true });
+    back.querySelector('.fv-back-t').textContent = '· ' + state.towers[sel.id].name + ' · Floor ' + sel.n;
+    back.classList.add('on');
+    host.requestRender();
+  }
+  function leaveBalcony(restore = true) {
+    if (!balcony) return;
+    const b = balcony; balcony = null;
+    back.classList.remove('on');
+    if (restore && host.flyBack) host.flyBack();
+    if (restore) pin(selFor(b.id, b.n));
+  }
+  back.addEventListener('click', () => leaveBalcony(true));
+  // any manual camera move ends the balcony state (without snapping back)
+
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.pinned && !document.querySelector('.fv-lightbox.on')) { if (ui) ui.then((c) => c.close()); else unpin(); } });
 
   return {
+    /** Deep link: pin a floor by tower id, optionally jump straight to its balcony view. */
+    async pinFloor(id, n, balconyView = false) {
+      if (!state.map) prep(await loadMap());
+      if (!state.towers[id]) return false;
+      const lv = state.towers[id].levels;
+      const nn = Math.min(lv[lv.length - 1].n, Math.max(lv[0].n, n));
+      pin(selFor(id, nn));
+      if (balconyView) { if (ui) await ui; viewFromFloor(selFor(id, nn)); }
+      return true;
+    },
+    leaveBalcony,
+    get balcony() { return balcony; },
     setWalking(on) {
+      if (on) leaveBalcony(false);
       state.walking = on;
       if (on) { setHover(null); if (state.pinned) { if (ui) ui.then((c) => c.close()); else unpin(); } }
       document.body.classList.toggle('fv-off', on);
