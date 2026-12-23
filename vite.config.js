@@ -32,6 +32,12 @@ function assetPipeline() {
       if (!publicDir || !existsSync(publicDir)) return;
       // generated binary (committed as text, tools/podium/podium.bin.gz.b64): decode before hashing public/
       ensurePodiumBin(pathToFileURL(root.endsWith(sep) ? root : root + sep));
+      // decode base64-committed static images (textures/karachi-sat.webp, og-seven.jpg) before hashing public/
+      for (const b64Rel of ['textures/karachi-sat.webp.b64', 'og-seven.jpg.b64']) {
+        const src = join(publicDir, b64Rel);
+        const dst = src.slice(0, -4);
+        if (existsSync(src)) writeFileSync(dst, Buffer.from(readFileSync(src, 'utf8').trim(), 'base64'));
+      }
       for (const file of walk(publicDir)) {
         const rel = relative(publicDir, file).split(sep).join('/');
         if (!/\.(glb|hdr|json|webp|b64|bin)$/i.test(rel)) continue;
@@ -48,6 +54,10 @@ function assetPipeline() {
     },
     closeBundle() {
       const dist = join(root, outDir);
+      for (const b64Rel of ['textures/karachi-sat.webp.b64', 'og-seven.jpg.b64']) {
+        const f = join(dist, b64Rel);
+        if (existsSync(f)) unlinkSync(f);
+      }
       for (const rel of hashed.keys()) {
         const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json' || rel.startsWith('models/seven/interior/');
         if (!gzipIt) continue;

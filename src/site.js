@@ -386,3 +386,82 @@ export async function buildRealContext(scene, M, foliage) {
   for (const [k, v] of Object.entries(net.traffic)) if (v) roads[k] = v;
   return { roads, root };
 }
+
+// ---------------- geo-aligned satellite ground (sales PR-1) ----------------
+// Esri World Imagery, zoom 17, 2048 px stitched and centred on web (16, -6): ~2.2 km across at 1.083 m/px.
+// Registered with road_network.json meta.registration (local ENU origin 24.9435 N, 67.0855 E, theta 214.407 deg,
+// tx 55.27, ty 15.94), so the Shahrah-e-Pakistan x Rashid Minhas interchange lands exactly under the site roads.
+// uv (flipY texture) = A + Bx * x + Bz * z, fitted from that registration.
+const SAT_UV = { u0: 0.50442347, ux: -0.000372005, uz: -0.000254784, v0: 0.50631915, vx: -0.000255211, vz: 0.000372631 };
+const SAT_C = [16, -6];
+
+/**
+ * Satellite ground disc under the compound: radial alpha fade into the grass / fog (no square edges), art-directed per
+ * mode through uNight (day: slightly desaturated and lifted so The Seven stays the hero; dusk / night: darkened).
+ * Loaded lazily after first paint. Returns { mesh, setCity(on), ready }.
+ */
+export function addSatelliteGround(scene, { onLoad = () => {}, url } = {}) {
+  const geo = new THREE.CircleGeometry(1105, 128).rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      uMap: { value: null }, uNight: { value: 0 }, uCenter: { value: new THREE.Vector2(SAT_C[0], SAT_C[1]) },
+      uFade: { value: new THREE.Vector2(930, 1100) }, uOn: { value: 0 },
+    }]),
+    vertexShader: `varying vec3 vW;
+      #include <fog_pars_vertex>
+      void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform sampler2D uMap; uniform float uNight; uniform vec2 uCenter; uniform vec2 uFade; uniform float uOn; uniform vec3 uFogColorX;
+      varying vec3 vW;
+      #include <fog_pars_fragment>
+      void main(){
+        vec2 p = vW.xz;
+        vec2 uv = vec2(${SAT_UV.u0} + ${SAT_UV.ux} * p.x + ${SAT_UV.uz} * p.y, ${SAT_UV.v0} + ${SAT_UV.vx} * p.x + ${SAT_UV.vz} * p.y);
+        vec3 c = texture2D(uMap, uv).rgb;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        // day: soften saturation and contrast, lean a touch warm
+        vec3 day = mix(vec3(l), c, 0.74);
+        day = mix(vec3(0.46), day, 0.94) * vec3(1.03, 1.0, 0.94);
+        // dusk / night: dark, slightly cool, so lit towers and roads carry the frame
+        vec3 dark = mix(vec3(l), c, 0.45) * mix(vec3(0.46, 0.42, 0.44), vec3(0.13, 0.15, 0.22), smoothstep(0.65, 1.0, uNight));
+        c = mix(day, dark, smoothstep(0.0, 0.65, uNight));
+        float d = distance(p, uCenter);
+        float a = (1.0 - smoothstep(uFade.x, uFade.y, d)) * uOn;
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(c, a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(SAT_C[0], 0.03, SAT_C[1]);
+  mesh.name = 'satelliteGround';
+  mesh.renderOrder = -1;
+  mesh.raycast = () => {};
+  mesh.visible = false;
+  scene.add(mesh);
+  let cityOn = false, loaded = false;
+  const sync = () => { mesh.visible = loaded && !cityOn; };
+  const ready = new Promise((resolve) => {
+    new THREE.TextureLoader().load(url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      mat.uniforms.uMap.value = tex;
+      loaded = true; sync();
+      // fade in
+      const t0 = performance.now();
+      const step = () => { const k = Math.min(1, (performance.now() - t0) / 900); mat.uniforms.uOn.value = k; onLoad(); if (k < 1) requestAnimationFrame(step); };
+      step();
+      resolve(mesh);
+    }, undefined, () => resolve(null));
+  });
+  return {
+    mesh, ready,
+    setNight(n) { mat.uniforms.uNight.value = n; },
+    setCity(on) { cityOn = on; sync(); },
+  };
+}
