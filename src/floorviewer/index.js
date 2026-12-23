@@ -105,8 +105,12 @@ export function initFloorViewer(host) {
   function pick(cx, cy) {
     const r = canvas.getBoundingClientRect();
     ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, host.camera);
     const o = ray.ray.origin, d = ray.ray.direction;
+    if (host.getRay) {
+      if (!host.getRay(ndc, o, d)) return null;
+    } else {
+      ray.setFromCamera(ndc, host.camera);
+    }
     let best = null, bt = Infinity;
     for (const id in state.towers) {
       const tw = state.towers[id];
@@ -289,6 +293,7 @@ export function initFloorViewer(host) {
       floorPoint(id, n) {
         const tw = state.towers[id]; const lv = tw.levels.find((l) => l.n === n);
         const THREEv = new THREE.Vector3(tw.m.frame.cx, lv.y + 1.2, tw.m.frame.cz);
+        if (host.projectPoint) return host.projectPoint(THREEv);
         THREEv.project(host.camera);
         const r = canvas.getBoundingClientRect();
         return [(THREEv.x + 1) / 2 * r.width + r.left, (1 - THREEv.y) / 2 * r.height + r.top];

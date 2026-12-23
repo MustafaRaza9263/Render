@@ -1,0 +1,450 @@
+import mapboxgl from 'mapbox-gl';
+import 'mapbox-gl/dist/mapbox-gl.css';
+import * as THREE from 'three';
+import site from './data/site.json';
+
+export const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || '';
+
+export const MAP_STYLES = {
+  standard: 'mapbox://styles/mapbox/standard',
+  satellite: 'mapbox://styles/mapbox/standard',
+};
+
+// Exact Plot LA-4 geo-registration from src/data/road_network.json (meta.registration):
+// local_enu_origin_latlon: [24.9435, 67.0855], theta_deg: 214.407, tx: 55.27, ty: 15.94
+// web_to_enu: E = cos(t)*x + sin(t)*z + tx ; N = sin(t)*x - cos(t)*z + ty
+const REF_LAT = 24.9435;
+const REF_LNG = 67.0855;
+const THETA_DEG = 214.407;
+const THETA = (THETA_DEG * Math.PI) / 180;
+const TX = 55.27;
+const TY = 15.94;
+const COS_T = Math.cos(THETA);
+const SIN_T = Math.sin(THETA);
+
+const refMerc = mapboxgl.MercatorCoordinate.fromLngLat([REF_LNG, REF_LAT], 0);
+const M_SCALE = refMerc.meterInMercatorCoordinateUnits();
+const ORIGIN_MX = refMerc.x + TX * M_SCALE;
+const ORIGIN_MY = refMerc.y - TY * M_SCALE; // Mercator +Y is South (-North)
+const ORIGIN_MZ = refMerc.z;
+
+const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+const rotY = new THREE.Matrix4().makeRotationY(THETA);
+
+// Transforms Three.js web/site coordinates (X right, Y up, Z front) -> Mapbox Mercator coordinates
+export const MODEL_MATRIX = new THREE.Matrix4()
+  .makeTranslation(ORIGIN_MX, ORIGIN_MY, ORIGIN_MZ)
+  .scale(new THREE.Vector3(M_SCALE, -M_SCALE, M_SCALE))
+  .multiply(rotX)
+  .multiply(rotY);
+
+export const MODEL_MATRIX_INV = MODEL_MATRIX.clone().invert();
+
+export function webToMercator(x, y, z) {
+  return new mapboxgl.MercatorCoordinate(
+    ORIGIN_MX + M_SCALE * (COS_T * x + SIN_T * z),
+    ORIGIN_MY + M_SCALE * (-SIN_T * x + COS_T * z),
+    ORIGIN_MZ + M_SCALE * y,
+  );
+}
+
+export function webToLngLat(x, z) {
+  const ll = webToMercator(x, 0, z).toLngLat();
+  return [ll.lng, ll.lat];
+}
+
+export function mercatorToWeb(mx, my, mz, out = new THREE.Vector3()) {
+  return out.set(mx, my, mz).applyMatrix4(MODEL_MATRIX_INV);
+}
+
+// Build exact Plot LA-4 polygon in [lng, lat] for Mapbox clip layer (suppresses OSM placeholder buildings inside Plot LA-4)
+function buildPlotClipGeoJson() {
+  const { c, r, from, to } = site.boundary.arc;
+  const a0 = Math.atan2(from[1] - c[1], from[0] - c[0]);
+  const a1 = Math.atan2(to[1] - c[1], to[0] - c[0]);
+  let sweep = a0 - a1;
+  if (sweep < 0) sweep += Math.PI * 2;
+  if (sweep > Math.PI) sweep -= Math.PI * 2;
+  const arcPts = [];
+  const N = 24;
+  for (let i = 0; i <= N; i++) {
+    const a = a0 - sweep * (i / N);
+    arcPts.push([c[0] + Math.cos(a) * (r + 6), c[1] + Math.sin(a) * (r + 2)]);
+  }
+  const polyWeb = [
+    site.boundary.apex,
+    ...site.boundary.frontStraight,
+    ...arcPts.slice(1),
+    site.boundary.backRight,
+    site.boundary.apex,
+  ];
+  const ring = polyWeb.map(([x, z]) => webToLngLat(x, z));
+  return {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'Polygon', coordinates: [ring] },
+    }],
+  };
+}
+
+const SITE_CENTER = webToLngLat(16, -6);
+
+export const MAP_VIEWS = {
+  aerial:    { center: webToLngLat(16, -6),   zoom: 16.45, pitch: 60, bearing: 165 },
+  cam02:     { center: webToLngLat(10, -4),   zoom: 16.55, pitch: 58, bearing: 118 },
+  rear:      { center: webToLngLat(14, -10),  zoom: 16.45, pitch: 64, bearing: -35 },
+  top:       { center: webToLngLat(16, -6),   zoom: 16.75, pitch: 0,  bearing: 145 },
+  iso:       { center: webToLngLat(16, -8),   zoom: 16.1,  pitch: 52, bearing: 128 },
+  street:    { center: webToLngLat(14, 24),   zoom: 17.55, pitch: 76, bearing: 148 },
+  bridge:    { center: webToLngLat(-8, 16),   zoom: 17.95, pitch: 68, bearing: 132 },
+  karachi:   { center: webToLngLat(16, -6),   zoom: 14.35, pitch: 54, bearing: 155 },
+  courtyard: { center: webToLngLat(4, 0),     zoom: 18.1,  pitch: 74, bearing: 165 },
+};
+
+export function createMapboxHost({
+  container,
+  scene,
+  sun,
+  labelRenderer,
+  initialStyle = 'standard',
+  initialLight = 'day',
+  initialView = 'aerial',
+  preserveDrawingBuffer = false,
+  onRendererReady = () => {},
+  onBeforeRender = () => {},
+  onInteract = () => {},
+  consumeShadowDirty = () => false,
+  isActive = () => true,
+}) {
+  mapboxgl.accessToken = MAPBOX_TOKEN;
+
+  const v0 = MAP_VIEWS[initialView] || MAP_VIEWS.aerial;
+  let currentStyle = MAP_STYLES[initialStyle] ? initialStyle : 'standard';
+  let currentLight = initialLight;
+
+  const map = new mapboxgl.Map({
+    container,
+    style: MAP_STYLES[currentStyle],
+    center: v0.center,
+    zoom: v0.zoom,
+    pitch: v0.pitch,
+    bearing: v0.bearing,
+    maxPitch: 85,
+    minZoom: 11,
+    maxZoom: 20,
+    antialias: true,
+    preserveDrawingBuffer,
+    attributionControl: true,
+    config: {
+      basemap: {
+        lightPreset: currentLight,
+        showPlaceLabels: true,
+        showRoadLabels: true,
+        showPointOfInterestLabels: true,
+        showTransitLabels: true,
+        show3dObjects: true,
+      },
+    },
+  });
+
+  // Compact navigation compass/zoom in bottom-right (away from our left control panel and right floor card)
+  map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+
+  let mapRenderer = null;
+  const mapCamera = new THREE.Camera();
+  mapCamera.matrixAutoUpdate = false;
+
+  const _m = new THREE.Matrix4();
+  const _mvp = new THREE.Matrix4();
+  const _mvpInv = new THREE.Matrix4();
+  const _tPos = new THREE.Matrix4();
+  const _tNeg = new THREE.Matrix4();
+  const _camWeb = new THREE.Vector3(-150, 250, 310);
+  let hasMvp = false;
+
+  const plotClipGeoJson = buildPlotClipGeoJson();
+
+  const customLayer = {
+    id: 'seven-towers-3d',
+    type: 'custom',
+    renderingMode: '3d',
+
+    onAdd(m, gl) {
+      if (!mapRenderer) {
+        mapRenderer = new THREE.WebGLRenderer({
+          canvas: m.getCanvas(),
+          context: gl,
+          antialias: true,
+        });
+        mapRenderer.autoClear = false;
+        mapRenderer.shadowMap.enabled = false;
+        mapRenderer.toneMapping = THREE.AgXToneMapping;
+        mapRenderer.toneMappingExposure = 1.05;
+        mapRenderer.outputColorSpace = THREE.SRGBColorSpace;
+        onRendererReady(mapRenderer);
+      }
+    },
+
+    render(gl, matrix) {
+      if (!mapRenderer || !isActive()) return;
+
+      _m.fromArray(matrix);
+      _mvp.multiplyMatrices(_m, MODEL_MATRIX);
+      _mvpInv.copy(_mvp).invert();
+      hasMvp = true;
+
+      const freeCam = map.getFreeCameraOptions();
+      if (freeCam && freeCam.position) {
+        mercatorToWeb(freeCam.position.x, freeCam.position.y, freeCam.position.z, _camWeb);
+      }
+
+      _tPos.makeTranslation(_camWeb.x, _camWeb.y, _camWeb.z);
+      _tNeg.makeTranslation(-_camWeb.x, -_camWeb.y, -_camWeb.z);
+
+      mapCamera.position.copy(_camWeb);
+      mapCamera.matrixWorld.copy(_tPos);
+      mapCamera.matrixWorldInverse.copy(_tNeg);
+      mapCamera.projectionMatrix.copy(_mvp).multiply(_tPos);
+      mapCamera.projectionMatrixInverse.copy(mapCamera.projectionMatrix).invert();
+
+      onBeforeRender(mapCamera);
+
+      mapRenderer.resetState();
+      mapRenderer.render(scene, mapCamera);
+      mapRenderer.resetState();
+
+      if (labelRenderer) labelRenderer.render(scene, mapCamera);
+    },
+  };
+
+  function applyBasemapLight(light) {
+    currentLight = light;
+    if (!map.isStyleLoaded()) return;
+    try {
+      map.setConfigProperty('basemap', 'lightPreset', light);
+    } catch {
+      // style may still be initializing
+    }
+  }
+
+  function installLayers() {
+    applyBasemapLight(currentLight);
+    try {
+      if (!map.getSource('plot-la4-clip')) {
+        map.addSource('plot-la4-clip', { type: 'geojson', data: plotClipGeoJson });
+      }
+      if (!map.getLayer('plot-la4-clip-layer')) {
+        map.addLayer({
+          id: 'plot-la4-clip-layer',
+          type: 'clip',
+          source: 'plot-la4-clip',
+          layout: { 'clip-layer-types': ['symbol', 'model'] },
+        });
+      }
+    } catch {
+      // clip layer is optional fallback
+    }
+    // Instant 3D Satellite overlay (Esri World Imagery in slot:'middle' — above flat ground, below 3D buildings & labels)
+    try {
+      if (!map.getSource('esri-satellite')) {
+        map.addSource('esri-satellite', {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: 'Imagery © Esri',
+        });
+      }
+      if (!map.getLayer('esri-satellite-layer')) {
+        map.addLayer({
+          id: 'esri-satellite-layer',
+          type: 'raster',
+          source: 'esri-satellite',
+          slot: 'middle',
+          layout: { visibility: currentStyle === 'satellite' ? 'visible' : 'none' },
+          paint: { 'raster-opacity': 0.92, 'raster-fade-duration': 250 },
+        });
+      }
+    } catch {
+      // optional satellite overlay
+    }
+    if (!map.getLayer('seven-towers-3d')) {
+      map.addLayer(customLayer);
+    }
+    map.triggerRepaint();
+  }
+
+  let styleResolve = () => {};
+  const ready = new Promise((r) => { styleResolve = r; });
+
+  map.on('style.load', () => {
+    installLayers();
+    styleResolve();
+  });
+
+  // Track user gestures to stop auto-orbit / free-camera animations
+  let freeAnim = null;
+  let savedView = null;
+  let autoOrbit = false;
+  let orbitRaf = 0;
+  let lastOrbitT = 0;
+
+  function cancelFreeAnim() {
+    if (freeAnim) {
+      cancelAnimationFrame(freeAnim);
+      freeAnim = null;
+    }
+  }
+
+  const stopAuto = () => {
+    cancelFreeAnim();
+    if (autoOrbit) setAutoOrbit(false);
+    onInteract();
+  };
+  map.on('dragstart', stopAuto);
+  map.on('rotatestart', stopAuto);
+  map.on('pitchstart', stopAuto);
+  map.on('wheel', stopAuto);
+
+  function setAutoOrbit(on) {
+    autoOrbit = !!on;
+    if (orbitRaf) { cancelAnimationFrame(orbitRaf); orbitRaf = 0; }
+    if (!autoOrbit) return;
+    lastOrbitT = performance.now();
+    const step = (now) => {
+      if (!autoOrbit) return;
+      const dt = Math.min(0.1, (now - lastOrbitT) / 1000);
+      lastOrbitT = now;
+      if (isActive()) {
+        map.setBearing(map.getBearing() + 4.5 * dt);
+      }
+      orbitRaf = requestAnimationFrame(step);
+    };
+    orbitRaf = requestAnimationFrame(step);
+  }
+
+  function setStyle(name) {
+    if (!MAP_STYLES[name] || name === currentStyle) return;
+    currentStyle = name;
+    if (map.isStyleLoaded() && map.getLayer('esri-satellite-layer')) {
+      map.setLayoutProperty('esri-satellite-layer', 'visibility', name === 'satellite' ? 'visible' : 'none');
+      map.triggerRepaint();
+    }
+  }
+
+  function goView(name, instant = false) {
+    const v = MAP_VIEWS[name];
+    if (!v) return;
+    cancelFreeAnim();
+    if (instant) {
+      map.jumpTo({ center: v.center, zoom: v.zoom, pitch: v.pitch, bearing: v.bearing });
+    } else {
+      map.flyTo({
+        center: v.center,
+        zoom: v.zoom,
+        pitch: v.pitch,
+        bearing: v.bearing,
+        duration: 1600,
+        essential: true,
+      });
+    }
+  }
+
+  function saveCamera() {
+    savedView = {
+      center: map.getCenter(),
+      zoom: map.getZoom(),
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
+    };
+  }
+
+  function flyBack(dur = 1400) {
+    cancelFreeAnim();
+    const v = savedView || MAP_VIEWS.aerial;
+    savedView = null;
+    map.flyTo({
+      center: v.center,
+      zoom: v.zoom,
+      pitch: v.pitch,
+      bearing: v.bearing,
+      duration: dur,
+      essential: true,
+    });
+  }
+
+  /** Smoothly position Mapbox camera at a floor's outward balcony vantage looking across real 3D Karachi. */
+  function flyToWebPose(posWeb, tgtWeb, { save = false, dur = 1.6 } = {}) {
+    cancelFreeAnim();
+    if (save) saveCamera();
+
+    // Outward sightline direction in web XZ -> ENU (dE, dN) -> compass bearing
+    const dx = tgtWeb[0] - posWeb[0];
+    const dz = tgtWeb[2] - posWeb[2];
+    const len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len, uz = dz / len;
+    const dE = COS_T * ux + SIN_T * uz;
+    const dN = SIN_T * ux - COS_T * uz;
+    const bearing = (Math.atan2(dE, dN) * 180) / Math.PI;
+
+    // Look center ~210m outward from the balcony so the camera hovers right at the floor's elevation looking across Karachi
+    const floorH = Math.max(12, posWeb[1]);
+    const lookDist = 160 + floorH * 1.1;
+    const center = webToLngLat(posWeb[0] + ux * lookDist, posWeb[2] + uz * lookDist);
+    const pitch = Math.min(76, Math.max(66, 68 + floorH * 0.08));
+    const zoom = Math.max(16.6, Math.min(18.0, 17.85 - floorH * 0.008));
+
+    map.flyTo({
+      center,
+      zoom,
+      pitch,
+      bearing,
+      duration: Math.max(600, Math.round(dur * 1000)),
+      essential: true,
+    });
+  }
+
+  /** Unproject a pointer NDC (x, y in [-1, 1]) into a Three.js ray in web/site coordinates. */
+  const _pNear = new THREE.Vector3();
+  const _pFar = new THREE.Vector3();
+  function getRay(ndc, outOrigin, outDir) {
+    if (!hasMvp) return false;
+    _pNear.set(ndc.x, ndc.y, -1).applyMatrix4(_mvpInv);
+    _pFar.set(ndc.x, ndc.y, 1).applyMatrix4(_mvpInv);
+    outOrigin.copy(_pNear);
+    outDir.copy(_pFar).sub(_pNear).normalize();
+    return true;
+  }
+
+  function projectWebPoint(v3) {
+    const p = v3.clone().applyMatrix4(_mvp);
+    const r = map.getCanvas().getBoundingClientRect();
+    return [(p.x + 1) / 2 * r.width + r.left, (1 - p.y) / 2 * r.height + r.top];
+  }
+
+  return {
+    map,
+    ready,
+    camera: mapCamera,
+    get renderer() { return mapRenderer; },
+    get canvas() { return map.getCanvas(); },
+    get style() { return currentStyle; },
+    get autoOrbit() { return autoOrbit; },
+    SITE_CENTER,
+    MAP_VIEWS,
+    setStyle,
+    setLight: applyBasemapLight,
+    goView,
+    saveCamera,
+    flyBack,
+    flyToWebPose,
+    setAutoOrbit,
+    cancelFreeAnim,
+    getRay,
+    projectWebPoint,
+    triggerRepaint: () => map.triggerRepaint(),
+    resize: () => map.resize(),
+  };
+}

@@ -1,22 +1,48 @@
-// Sales PR-1: 1-click "Guided Tour". The camera eases through 5 selling chapters (~11 s each) along a Catmull-Rom
-// path per chapter with cubic ease-in-out in time. Any pointer / wheel / touch on the canvas pauses it and hands control
-// back to the visitor. Scratch vectors only: no per-frame allocation.
-import * as THREE from 'three';
+// Guided Tour: 1-click cinematic journey through 5 curated Mapbox 3D chapters (~11 s each).
+// Any pointer / wheel / touch on the map pauses it and hands control back to the visitor.
+import { webToLngLat } from './mapboxHost.js';
 
 const CHAPTER_S = 11;
+const SITE = webToLngLat(16, -6);
+const PODIUM = webToLngLat(8, 12);
+const CONNECT = webToLngLat(-6, 14);
 
-// Each chapter: camera path points and target path points (web metres), optional fov and mode.
 const CHAPTERS = [
-  { title: 'The Landmark', sub: 'Seven iconic towers rising over the Shahrah-e-Pakistan \u00d7 Rashid Minhas interchange.', mode: 'day', fov: 34,
-    pos: [[-170, 260, 330], [-40, 240, 380], [150, 220, 330], [300, 210, 150]], tgt: [[16, 42, -6], [16, 46, -6], [16, 50, -6], [16, 52, -6]] },
-  { title: 'The Connect @ 20F', sub: 'A sky-bridge amenity deck with pool, gym, lounges and rooftop gardens.', mode: 'day', fov: 40,
-    pos: [[190, 130, 190], [90, 108, 170], [-40, 100, 160], [-130, 110, 110]], tgt: [[0, 74, 10], [-4, 74, 14], [-8, 74, 16], [-6, 74, 10]] },
-  { title: 'Podium & Courtyard', sub: 'A car-free landscaped courtyard, grand drop-off and retail frontage.', mode: 'day', fov: 48,
-    pos: [[-120, 40, 200], [-40, 34, 150], [60, 36, 170], [150, 52, 140]], tgt: [[-20, 12, 70], [-4, 22, 6], [10, 20, 0], [40, 14, 30]] },
-  { title: 'Prime Connectivity', sub: 'Direct access to Shahrah-e-Pakistan and Rashid Minhas Road, minutes from the city.', mode: 'day', fov: 38,
-    pos: [[-420, 330, 520], [-520, 420, 260], [-420, 500, -160]], tgt: [[30, 10, 20], [40, 0, 0], [40, 0, -20]] },
-  { title: 'Sunset Over Karachi', sub: 'Golden-hour views across the skyline from the upper floors.', mode: 'dusk', fov: 42,
-    pos: [[-150, 118, 250], [-205, 124, 160], [-215, 128, 50]], tgt: [[60, 100, -60], [90, 96, -120], [80, 92, -200]] },
+  {
+    title: 'Karachi Context',
+    sub: 'Prime position at the Shahrah-e-Pakistan \u00d7 Rashid Minhas interchange, minutes from the city.',
+    mode: 'day',
+    from: { center: SITE, zoom: 14.3, pitch: 50, bearing: 138 },
+    to:   { center: SITE, zoom: 15.4, pitch: 58, bearing: 168 },
+  },
+  {
+    title: 'Arrival at Plot LA-4',
+    sub: 'Seven iconic towers rising together on a landscaped podium overlooking Karachi.',
+    mode: 'day',
+    from: { center: SITE, zoom: 15.9, pitch: 62, bearing: 170 },
+    to:   { center: SITE, zoom: 16.55, pitch: 60, bearing: 122 },
+  },
+  {
+    title: 'The Seven & Podium',
+    sub: 'Elite, Oasis, Imperial, Alpha, Harmony, Cove and Nexus encircling a car-free courtyard.',
+    mode: 'day',
+    from: { center: PODIUM, zoom: 16.6, pitch: 62, bearing: 118 },
+    to:   { center: PODIUM, zoom: 16.75, pitch: 58, bearing: 32 },
+  },
+  {
+    title: 'The Connect @ 20F',
+    sub: 'A sky-bridge amenity deck with pool, gym, lounges and rooftop gardens.',
+    mode: 'day',
+    from: { center: CONNECT, zoom: 17.65, pitch: 68, bearing: 112 },
+    to:   { center: CONNECT, zoom: 17.95, pitch: 70, bearing: 162 },
+  },
+  {
+    title: 'Sunset Over Karachi',
+    sub: 'Golden-hour views across the skyline as the towers illuminate at dusk.',
+    mode: 'dusk',
+    from: { center: SITE, zoom: 16.45, pitch: 64, bearing: 162 },
+    to:   { center: SITE, zoom: 15.75, pitch: 56, bearing: 222 },
+  },
 ];
 
 const CSS = `
@@ -44,16 +70,22 @@ body.walking .st-bar{display:none}
 `;
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
+function lerpAngle(a, b, t) {
+  let d = ((b - a + 540) % 360) - 180;
+  return a + d * t;
+}
 
 /**
- * host: { camera, controls, canvas, requestRender, applyMode(name), getMode(), flyTo, onStart(), onEnd() }
+ * host: { map, canvas, applyMode(name), getMode(), onStart(), onEnd() }
  */
 export function createTour(host) {
-  if (!document.getElementById('st-style')) { const s = document.createElement('style'); s.id = 'st-style'; s.textContent = CSS; document.head.appendChild(s); }
-  const curves = CHAPTERS.map((c) => ({
-    pos: new THREE.CatmullRomCurve3(c.pos.map((p) => new THREE.Vector3(...p)), false, 'centripetal'),
-    tgt: new THREE.CatmullRomCurve3(c.tgt.map((p) => new THREE.Vector3(...p)), false, 'centripetal'),
-  }));
+  if (!document.getElementById('st-style')) {
+    const s = document.createElement('style');
+    s.id = 'st-style';
+    s.textContent = CSS;
+    document.head.appendChild(s);
+  }
   const bar = document.createElement('div');
   bar.className = 'st-bar';
   bar.setAttribute('role', 'region');
@@ -70,9 +102,8 @@ export function createTour(host) {
   const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M8 5.5v13M16 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
   const ICON_PLAY = '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M8 5.5l10 6.5-10 6.5z" fill="currentColor"/></svg>';
 
-  // state: 'off' | 'play' | 'paused'
   let state = 'off', ch = 0, t = 0, trans = null, savedMode = null, shown = -1;
-  const P = new THREE.Vector3(), T = new THREE.Vector3();
+  let rafId = 0, lastT = 0;
 
   function paintBtn() {
     const playing = state === 'play';
@@ -89,93 +120,108 @@ export function createTour(host) {
     dots.forEach((d, k) => d.classList.toggle('on', k === i));
     if (c.mode && host.getMode() !== c.mode) host.applyMode(c.mode);
   }
+  function readPose() {
+    const c = host.map.getCenter();
+    return { center: [c.lng, c.lat], zoom: host.map.getZoom(), pitch: host.map.getPitch(), bearing: host.map.getBearing() };
+  }
+  function applyPose(a, b, e) {
+    host.map.jumpTo({
+      center: [lerp(a.center[0], b.center[0], e), lerp(a.center[1], b.center[1], e)],
+      zoom: lerp(a.zoom, b.zoom, e),
+      pitch: lerp(a.pitch, b.pitch, e),
+      bearing: lerpAngle(a.bearing, b.bearing, e),
+    });
+  }
+  function schedule() {
+    if (rafId || state !== 'play') return;
+    lastT = performance.now();
+    const tick = (now) => {
+      rafId = 0;
+      if (state !== 'play') return;
+      const dt = Math.min(0.25, (now - lastT) / 1000);
+      lastT = now;
+      step(dt);
+      if (state === 'play') rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+  }
+  function stopLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  }
+  function step(dt) {
+    const c = CHAPTERS[ch];
+    if (trans) {
+      trans.t = Math.min(1, trans.t + dt / trans.dur);
+      applyPose(trans.from, c.from, ease(trans.t));
+      if (trans.t >= 1) trans = null;
+      return;
+    }
+    t += dt / CHAPTER_S;
+    if (t >= 1) {
+      if (ch + 1 < CHAPTERS.length) { goChapter(ch + 1); return; }
+      exit(true);
+      return;
+    }
+    applyPose(c.from, c.to, ease(t));
+    prog.style.width = (((ch + t) / CHAPTERS.length) * 100).toFixed(1) + '%';
+  }
 
   function start(i = 0) {
     if (state === 'off') savedMode = host.getMode();
     state = 'play'; ch = i; t = 0; shown = -1;
-    // ease from the current camera into the chapter start
-    const c = curves[ch];
-    c.pos.getPoint(0, P); c.tgt.getPoint(0, T);
-    trans = { t: 0, dur: 2.2, fromP: host.camera.position.clone(), fromT: host.controls.target.clone(), fromF: host.camera.fov, toF: CHAPTERS[ch].fov };
-    host.controls.autoRotate = false;
+    trans = { t: 0, dur: 2.0, from: readPose() };
     document.body.classList.add('tour-on');
     bar.classList.add('on');
     showChapter(ch);
     paintBtn();
     host.onStart && host.onStart();
-    host.requestRender();
+    schedule();
   }
   function goChapter(i) {
     ch = (i + CHAPTERS.length) % CHAPTERS.length; t = 0;
-    const c = curves[ch];
-    c.pos.getPoint(0, P); c.tgt.getPoint(0, T);
-    trans = { t: 0, dur: 2.0, fromP: host.camera.position.clone(), fromT: host.controls.target.clone(), fromF: host.camera.fov, toF: CHAPTERS[ch].fov };
+    trans = { t: 0, dur: 1.8, from: readPose() };
     if (state !== 'play') state = 'play';
     showChapter(ch); paintBtn();
-    host.requestRender();
+    schedule();
   }
   function pause() {
     if (state !== 'play') return;
     state = 'paused';
+    stopLoop();
     paintBtn();
   }
   function resume() {
-    if (state !== 'paused') return;
+    if (state === 'off') { start(0); return; }
+    if (state === 'play') return;
     state = 'play';
+    trans = { t: 0, dur: 1.2, from: readPose() };
     paintBtn();
-    host.requestRender();
+    schedule();
   }
-  function exit(restoreMode = false) {
+  function exit(restoreLight = true) {
     if (state === 'off') return;
-    state = 'off'; trans = null;
-    bar.classList.remove('on');
+    state = 'off'; trans = null; shown = -1;
+    stopLoop();
     document.body.classList.remove('tour-on');
-    if (restoreMode && savedMode && host.getMode() !== savedMode) host.applyMode(savedMode);
+    bar.classList.remove('on');
+    prog.style.width = '0';
+    if (restoreLight && savedMode && host.getMode() !== savedMode) host.applyMode(savedMode);
+    savedMode = null;
     host.onEnd && host.onEnd();
-    host.requestRender();
   }
 
   pp.onclick = () => { if (state === 'play') pause(); else resume(); };
   bar.querySelector('.st-x').onclick = () => exit(true);
   dots.forEach((d) => { d.onclick = () => goChapter(+d.dataset.i); });
 
-  // visitor takes over: pause (the bar stays so they can resume or exit)
   const takeOver = () => { if (state === 'play') pause(); };
   host.canvas.addEventListener('pointerdown', takeOver);
   host.canvas.addEventListener('wheel', takeOver, { passive: true });
   host.canvas.addEventListener('touchstart', takeOver, { passive: true });
 
-  /** Per-frame. Returns true while the tour is driving the camera. */
-  function update(dt) {
-    if (state !== 'play') return false;
-    const c = curves[ch], cam = host.camera;
-    if (trans) {
-      trans.t = Math.min(1, trans.t + dt / trans.dur);
-      const e = ease(trans.t);
-      c.pos.getPoint(0, P); c.tgt.getPoint(0, T);
-      cam.position.lerpVectors(trans.fromP, P, e);
-      host.controls.target.lerpVectors(trans.fromT, T, e);
-      const f = THREE.MathUtils.lerp(trans.fromF, trans.toF, e);
-      if (Math.abs(f - cam.fov) > 1e-3) { cam.fov = f; cam.updateProjectionMatrix(); }
-      if (trans.t >= 1) trans = null;
-      return true;
-    }
-    t += dt / CHAPTER_S;
-    if (t >= 1) {
-      if (ch + 1 < CHAPTERS.length) { goChapter(ch + 1); return true; }
-      // finished: leave the camera where it is, restore the starting light
-      exit(true);
-      return false;
-    }
-    const e = ease(t);
-    c.pos.getPoint(e, cam.position);
-    c.tgt.getPoint(e, host.controls.target);
-    prog.style.width = (((ch + t) / CHAPTERS.length) * 100).toFixed(1) + '%';
-    return true;
-  }
-
   return {
-    start, pause, resume, exit, update, goChapter,
+    start, pause, resume, exit, goChapter,
+    update: () => false,
     get active() { return state !== 'off'; },
     get playing() { return state === 'play'; },
     toggle() { if (state === 'off') start(0); else if (state === 'play') pause(); else resume(); },
