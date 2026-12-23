@@ -167,3 +167,31 @@ body.walking .fv-card,body.fv-off .fv-card{display:none}
   .fv-lb-hint{display:none}
 }
 body.fv-lb-open .fv-chip{display:none}
+
+/* ---- sales actions (PR-1) ---- */
+.fv-actions{display:flex;flex-direction:column;gap:8px;padding:12px 20px 18px;border-top:.5px solid var(--fv-sep);background:transparent}
+.fv-act{appearance:none;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:14px;
+  font:600 14.5px/1 var(--fv-font);letter-spacing:-.01em;text-decoration:none;-webkit-tap-highlight-color:transparent;transition:transform .18s ease,filter .18s ease,background .18s ease}
+.fv-act:active{transform:scale(.975)}
+.fv-act:focus-visible{outline:2px solid #d4a853;outline-offset:2px}
+.fv-act-view{color:#1d1608;background:linear-gradient(135deg,#f0cf86,#d4a853 55%,#c2943f);box-shadow:0 8px 22px rgba(212,168,83,.32),inset 0 1px 0 rgba(255,255,255,.45)}
+.fv-act-view:hover{filter:brightness(1.05)}
+.fv-act-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fv-act-share{color:var(--fv-ink);background:var(--fv-fill)}
+.fv-act-share:hover{background:rgba(120,120,128,.24)}
+.fv-act-share.done{color:#8a6420}
+@media (prefers-color-scheme:dark){.fv-act-share.done{color:#f0cf86}}
+.fv-act-wa{color:#fff;background:#1f9d55}
+.fv-act-wa:hover{filter:brightness(1.07)}
+@media (max-width:720px){.fv-actions{padding:10px 16px calc(14px + env(safe-area-inset-bottom))}.fv-act{min-height:42px;font-size:14px}}
+
+/* "Back to Overview" pill while looking out from a floor */
+.fv-back{position:fixed;left:50%;top:18px;z-index:14;transform:translate3d(-50%,-16px,0);opacity:0;visibility:hidden;
+  transition:transform .5s cubic-bezier(.2,1.1,.3,1),opacity .3s,visibility 0s linear .5s;display:flex;align-items:center;gap:8px;
+  appearance:none;border:0;cursor:pointer;padding:11px 18px 11px 14px;border-radius:999px;color:#f6efe2;font:600 13.5px/1 var(--fv-font);
+  background:rgba(18,16,14,.64);-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
+  box-shadow:0 12px 34px rgba(0,0,0,.36),inset 0 0 0 .5px rgba(229,185,99,.5)}
+.fv-back.on{transform:translate3d(-50%,0,0);opacity:1;visibility:visible;transition:transform .5s cubic-bezier(.2,1.1,.3,1),opacity .3s}
+.fv-back b{color:#e5b963;font-weight:600}
+body.walking .fv-back{display:none}
+@media (max-width:768px){.fv-back{top:calc(70px + env(safe-area-inset-top))}}
