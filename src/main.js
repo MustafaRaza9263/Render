@@ -8,6 +8,7 @@ import { buildCompoundPlanting } from './props.js';
 import { stripTowerGlb } from './interior/gstrip.js';
 import './sheet.js';
 import { createTour } from './tour.js';
+import { createCourtyardView } from './courtyardView.js';
 import { createMapboxHost, MAP_VIEWS } from './mapboxHost.js';
 
 const params = new URLSearchParams(location.search);
@@ -158,6 +159,7 @@ let mapModeEnv = null;
 let hdrBuffer = null;
 let walk = null;
 let tour = null;
+let courtyardView = null;
 let fvApi = null;
 let booted = false;
 let frames = 0;
@@ -198,7 +200,7 @@ const mapboxHost = createMapboxHost({
   initialLight: mode,
   initialView: MAP_VIEWS[initialView] ? initialView : 'aerial',
   preserveDrawingBuffer: SHOT,
-  isActive: () => !(walk && walk.owns),
+  isActive: () => !(walk && walk.owns) && !(courtyardView && courtyardView.active),
   consumeShadowDirty: () => {
     if (!shadowDirty) return false;
     shadowDirty = false;
@@ -362,6 +364,13 @@ function applyMode(name) {
   setMapSkyEnv(name, sdir);
   scene.environmentIntensity = m.env;
   if (mapboxHost.renderer) mapboxHost.renderer.toneMappingExposure = m.exp;
+  if (courtyardView && courtyardView.active && walkRenderer && walkPmrem) {
+    walkRenderer.toneMappingExposure = m.exp;
+    if (walkEnvRT) walkEnvRT.dispose();
+    walkEnvRT = walkPmrem.fromScene(envScene, 0, 1, 5000);
+    scene.environment = walkEnvRT.texture;
+    scene.fog = new THREE.FogExp2(m.fog, m.fogD);
+  }
 
   U.uNight.value = m.night;
   const n = m.night;
@@ -399,12 +408,18 @@ function setMapStyle(name) {
 
 function goView(name, instant = false) {
   if (tour && tour.active) tour.exit(false);
+  if (courtyardView && courtyardView.active) courtyardView.exit(true);
   if (fvApi && fvApi.balcony) fvApi.leaveBalcony(false);
   mapboxHost.setAutoOrbit(false);
   $('#btn-orbit')?.classList.remove('on');
+  document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+  if (name === 'courtyard' && courtyardView) {
+    courtyardView.enterInteractive('atrium');
+    return;
+  }
+  if (courtyardView && courtyardView.active) courtyardView.exit(instant);
   mapboxHost.goView(name, instant);
   if (realApi) realApi.noteView(name);
-  document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
 }
 
 // ---------------- UI bindings ----------------
@@ -462,14 +477,56 @@ function startFloorViewer() {
 }
 
 // ---------------- Guided Tour ----------------
+function initCourtyardView() {
+  if (courtyardView) return courtyardView;
+  courtyardView = createCourtyardView({
+    scene,
+    getRenderer: () => walkRenderer,
+    getCamera: () => walkCamera,
+    ensureRenderer: () => initWalkRenderer(),
+    syncEnvironment: () => {
+      const m = MODES[mode];
+      if (walkRenderer) walkRenderer.toneMappingExposure = m.exp;
+      if (walkPmrem) {
+        if (walkEnvRT) walkEnvRT.dispose();
+        walkEnvRT = walkPmrem.fromScene(envScene, 0, 1, 5000);
+        scene.environment = walkEnvRT.texture;
+      }
+      scene.fog = new THREE.FogExp2(m.fog, m.fogD);
+      markShadows();
+    },
+    restoreMapEnvironment: () => {
+      scene.fog = null;
+      if (mapModeEnv) scene.environment = mapModeEnv;
+      mapboxHost.resize();
+      markShadows();
+    },
+    sky,
+    getGrassField: () => grassField,
+    labelRenderer,
+    realApi,
+    uTime: U.uTime,
+    consumeShadowDirty: () => {
+      if (!shadowDirty) return false;
+      shadowDirty = false;
+      return true;
+    },
+    onExitToAerial: () => goView('aerial', false),
+  });
+  return courtyardView;
+}
+
 function setupTour({ deep, wantTour }) {
+  initCourtyardView();
   const tourBtn = $('#btn-tour');
   tour = createTour({
     map: mapboxHost.map,
     canvas: mapboxHost.canvas,
     applyMode,
     getMode: () => mode,
+    courtyardView,
     onStart: () => {
+      if (courtyardView && courtyardView.active) courtyardView.exit(true);
       mapboxHost.setAutoOrbit(false);
       $('#btn-orbit')?.classList.remove('on');
       if (tourBtn) tourBtn.classList.add('on');
@@ -667,6 +724,7 @@ window.addEventListener('resize', () => {
     return;
   }
   applyMode(mode);
+  initCourtyardView();
   goView(MAP_VIEWS[initialView] ? initialView : 'aerial', true);
   setLabels(labelsOn);
 
@@ -694,6 +752,7 @@ window.addEventListener('resize', () => {
     camera: mapboxHost.camera,
     map: mapboxHost.map,
     mapboxHost,
+    courtyardView,
     goView,
     applyMode,
     setMapStyle,
