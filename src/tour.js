@@ -10,6 +10,8 @@ import { createTourHighlights, createTowerHighlighter, LUCKY_ONE_CENTER } from '
 import { createTourAudio } from './tourAudio.js';
 
 const SITE = [67.08675, 24.94592];
+// Ground-level front of the podium: the Shahrah-e-Pakistan × Rashid Minhas corner carrying the “7 THE SEVEN TOWERS” emblem
+const FRONT_LOGO = [67.08546, 24.94398]; // “7 THE SEVEN TOWERS” entrance emblem (web 28, 64)
 const INTERCHANGE = [67.0884, 24.9442];
 const LEW_MID = [67.0894, 24.9388];
 const RASHID_MID = [67.0879, 24.9385];
@@ -63,7 +65,7 @@ const CHAPTERS = [
     // Opens on the previous high establishing view over Karachi (the "Karachi" label clearly visible) while the clouds part,
     // then one continuous silky dive down close to the seven towers, lowering elevation and rotating around Plot LA-4
     from: { center: [67.0810, 24.9410], zoom: 11.80, pitch: 18, bearing: 118 },
-    to:   { center: [67.08655, 24.94535], zoom: 16.58, pitch: 65, bearing: 172 },
+    to:   { center: [67.08585, 24.94385], zoom: 17.85, pitch: 72, bearing: 176 },
   },
   {
     eyebrow: 'CITY CONNECTIVITY & LANDMARKS',
@@ -88,8 +90,8 @@ const CHAPTERS = [
     highlights: ['plot'],
     chips: ['Elite', 'Oasis', 'Imperial', 'Alpha', 'Harmony', 'Cove', 'Nexus'],
     // Close-up steady hero angle framing all seven towers — gentle 8° drift only
-    from: { center: [67.08655, 24.94542], zoom: 16.52, pitch: 56, bearing: 178 },
-    to:   { center: [67.08655, 24.94542], zoom: 16.68, pitch: 57, bearing: 170 },
+    from: { center: [67.0858, 24.9438], zoom: 17.35, pitch: 56, bearing: 148 },
+    to:   { center: [67.0858, 24.9438], zoom: 17.48, pitch: 58, bearing: 186 },
     // Exact edge-tts WordBoundary cue timestamps (seconds from voiceover start)
     towerCues: [
       { atSec: 1.95,  towers: ['T1'], spec: 'ELITE',    chip: 'Elite' },
@@ -157,8 +159,8 @@ const CHAPTERS = [
       { beds: '6 Bed', towers: 'Nexus Penthouses',        group: '6B' },
     ],
     // Close-up steady architectural hero angle framing all seven towers — subtle 8° drift only
-    from: { center: [67.08648, 24.94545], zoom: 16.55, pitch: 56, bearing: 158 },
-    to:   { center: [67.08648, 24.94545], zoom: 16.70, pitch: 57, bearing: 150 },
+    from: { center: [67.0858, 24.9438], zoom: 17.35, pitch: 56, bearing: 192 },
+    to:   { center: [67.0858, 24.9438], zoom: 17.48, pitch: 58, bearing: 230 },
     // Exact edge-tts WordBoundary cue timestamps (seconds from voiceover start)
     towerCues: [
       { atSec: 4.18,  towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',         group: '2B' },
@@ -176,12 +178,12 @@ const CHAPTERS = [
     transDur: 1.5,
     mode: 'dusk',
     midMode: 'night',
-    midAt: 0.42,
+    midAt: 0.58,
     highlights: ['plot'],
     chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
     // Majestic continuous pull-back, Dusk -> Luminous Nightfall with warm illuminated facades & windows
-    from: { center: SITE, zoom: 16.85, pitch: 63, bearing: 164 },
-    to:   { center: SITE, zoom: 15.65, pitch: 54, bearing: 134 },
+    from: { center: FRONT_LOGO, zoom: 18.90, pitch: 80, bearing: 134 },
+    to:   { center: FRONT_LOGO, zoom: 18.30, pitch: 74, bearing: 166 },
   },
 ];
 const CSS = `
