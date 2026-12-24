@@ -34,9 +34,9 @@ const LOD_Y = 64;
 // lod1 from the courtyard / street / rear views (the compound is ~170 m across: at 270 m every tower was lod0). In Walk
 // mode setFocus() takes over: only the walker's own tower (or the one they stand by) is lod0. site_far
 // replaces the compound once the camera leaves the neighbourhood.
-const LOD1_DISTANCE = 160;
+const LOD1_DISTANCE = 900;
 // Start the lod0 download before the swap so the high detail is ready on arrival.
-const LOD0_FETCH = 350;
+const LOD0_FETCH = 1100;
 const FAR_DISTANCE = 2400;
 const CLOSE_VIEWS = new Set(['rear', 'street', 'courtyard', 'bridge']);
 
