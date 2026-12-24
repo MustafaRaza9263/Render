@@ -100,7 +100,7 @@ export const MAP_VIEWS = {
   street:    { center: webToLngLat(14, 24),   zoom: 17.55, pitch: 76, bearing: 148 },
   bridge:    { center: webToLngLat(-8, 16),   zoom: 17.95, pitch: 68, bearing: 132 },
   karachi:   { center: webToLngLat(16, -6),   zoom: 14.35, pitch: 54, bearing: 155 },
-  courtyard: { center: webToLngLat(4, 0),     zoom: 18.1,  pitch: 74, bearing: 165 },
+  courtyard: { center: webToLngLat(4, 6),     zoom: 18.45, pitch: 82, bearing: 158 },
 };
 
 export function createMapboxHost({
@@ -441,7 +441,9 @@ export function createMapboxHost({
     }
   }
 
-  const stopAuto = () => {
+  const stopAuto = (e) => {
+    // Ignore programmatic Mapbox camera events (e.g. Guided Tour jumpTo / flyTo)
+    if (e && !e.originalEvent) return;
     cancelFreeAnim();
     if (autoOrbit) setAutoOrbit(false);
     onInteract();
