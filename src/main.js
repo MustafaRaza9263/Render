@@ -219,6 +219,7 @@ const mapboxHost = createMapboxHost({
     const dt = Math.min(0.1, (now - lastFrameT) / 1000);
     lastFrameT = now;
     U.uTime.value += dt;
+    if (themeAnim) stepTheme(now);
     if (M && M.water && M.water.normalMap) {
       M.water.normalMap.offset.x += dt * 0.01;
       M.water.normalMap.offset.y += dt * 0.006;
@@ -348,36 +349,76 @@ function placeSun(c = null) {
   sun.updateMatrixWorld();
 }
 
-function applyMode(name) {
-  if (!MODES[name]) return;
-  mode = name;
+// Silky ~1.4 s easeInOutCubic cross-fade between Day / Dusk / Night for every Three.js lighting
+// parameter. Mapbox's basemap lightPreset can only switch discretely, so it is swapped at the
+// smooth midpoint of the ramp while a brief, soft atmospheric veil breathes over the canvas —
+// zero harsh flash or snap, both for manual Day/Dusk/Night clicks and for Guided Tour chapters.
+const THEME_DUR = 1400;
+const THEME_VEIL = {
+  day:   'rgba(255,246,228,0.34)',
+  dusk:  'rgba(214,132,92,0.36)',
+  night: 'rgba(10,16,38,0.46)',
+};
+let themeVeil = null;
+let themeAnim = null; // { from, to, name, t0, swapped }
+let themeCur = null;  // last applied interpolated lighting state
+
+function ensureThemeVeil() {
+  if (themeVeil) return themeVeil;
+  themeVeil = document.createElement('div');
+  themeVeil.id = 'theme-veil';
+  themeVeil.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;transition:none;mix-blend-mode:normal';
+  document.body.appendChild(themeVeil);
+  return themeVeil;
+}
+
+function themeStateOf(name) {
   const m = MODES[name];
   const th = THREE.MathUtils.degToRad(m.az);
   const sdir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - m.elev), th);
   const ldir = name === 'night' ? new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(50), th) : sdir.clone();
   if (name !== 'night' && m.elev < 12) ldir.y = Math.max(ldir.y, 0.14);
-  sunDir.copy(ldir.normalize());
+  ldir.normalize();
+  return {
+    sunDir: ldir,
+    skySunDir: sdir,
+    sun: new THREE.Color(m.sun),
+    sunI: m.sunI,
+    hemiI: m.hemiI,
+    hemiSky: new THREE.Color(name === 'night' ? '#7c9ed8' : name === 'dusk' ? '#dfe2e8' : '#cfe2ff'),
+    hemiGround: new THREE.Color(name === 'night' ? '#735e4a' : name === 'dusk' ? '#5e504a' : '#a89a83'),
+    env: m.env,
+    exp: m.exp,
+    night: m.night,
+    fog: new THREE.Color(m.fog),
+    fogD: m.fogD,
+  };
+}
+
+const _themeDir = new THREE.Vector3();
+function applyThemeState(a, b, u, name) {
+  const L = (x, y) => x + (y - x) * u;
+  _themeDir.copy(a.sunDir).lerp(b.sunDir, u);
+  if (_themeDir.lengthSq() < 1e-6) _themeDir.copy(b.sunDir);
+  sunDir.copy(_themeDir.normalize());
   placeSun();
-
-  sun.color.set(m.sun);
-  sun.intensity = m.sunI;
-  hemi.intensity = m.hemiI;
-  hemi.color.set(name === 'night' ? '#7c9ed8' : name === 'dusk' ? '#dfe2e8' : '#cfe2ff');
-  hemi.groundColor.set(name === 'night' ? '#735e4a' : name === 'dusk' ? '#5e504a' : '#a89a83');
-
-  setMapSkyEnv(name, sdir);
-  scene.environmentIntensity = m.env;
-  if (mapboxHost.renderer) mapboxHost.renderer.toneMappingExposure = m.exp;
-  if (courtyardView && courtyardView.active && walkRenderer && walkPmrem) {
-    walkRenderer.toneMappingExposure = m.exp;
-    if (walkEnvRT) walkEnvRT.dispose();
-    walkEnvRT = walkPmrem.fromScene(envScene, 0, 1, 5000);
-    scene.environment = walkEnvRT.texture;
-    scene.fog = new THREE.FogExp2(m.fog, m.fogD);
+  sun.color.copy(a.sun).lerp(b.sun, u);
+  sun.intensity = L(a.sunI, b.sunI);
+  hemi.intensity = L(a.hemiI, b.hemiI);
+  hemi.color.copy(a.hemiSky).lerp(b.hemiSky, u);
+  hemi.groundColor.copy(a.hemiGround).lerp(b.hemiGround, u);
+  scene.environmentIntensity = L(a.env, b.env);
+  const exp = L(a.exp, b.exp);
+  if (mapboxHost.renderer) mapboxHost.renderer.toneMappingExposure = exp;
+  const inWalkCtx = (walk && walk.owns) || (courtyardView && courtyardView.active);
+  if (inWalkCtx && walkRenderer) walkRenderer.toneMappingExposure = exp;
+  if (scene.fog && scene.fog.isFogExp2) {
+    scene.fog.color.copy(a.fog).lerp(b.fog, u);
+    scene.fog.density = L(a.fogD, b.fogD);
   }
 
-  U.uNight.value = m.night;
-  const n = m.night;
+  const n = L(a.night, b.night);
+  U.uNight.value = n;
   if (M) {
     M.slab.emissiveIntensity = 0;
     M.uplight.emissiveIntensity = n * 3.4;
@@ -403,9 +444,128 @@ function applyMode(name) {
     }
   }
 
-  mapboxHost.setLight(name);
-  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === name));
+  // Sky dome (visible in Walk mode) — interpolate its gradient uniforms directly
+  const skyDir = _themeSkyDir.copy(a.skySunDir).lerp(b.skySunDir, u).normalize();
+  lerpSky(sky, a.skyName, b.skyName, u, skyDir);
+  lerpSky(envSky, a.skyName, b.skyName, u, skyDir);
+
+  themeCur = snapshotTheme(a, b, u, name);
+}
+
+const _themeSkyDir = new THREE.Vector3();
+const SKY_COLOR_KEYS = [['zenith', 'zenith'], ['horizon', 'horizon'], ['ground', 'ground'], ['sunCol', 'sun'], ['cloudCol', 'cloud']];
+const SKY_NUM_KEYS = [['glow', 'glow'], ['disc', 'disc'], ['clouds', 'clouds'], ['stars', 'stars'], ['k', 'k'], ['haze', 'haze']];
+const _skyTmpA = new THREE.Color();
+const _skyTmpB = new THREE.Color();
+function lerpSky(mesh, nameA, nameB, u, dir) {
+  const pa = SKY_PRESETS[nameA], pb = SKY_PRESETS[nameB];
+  const uu = mesh.material.uniforms;
+  for (const [uk, pk] of SKY_COLOR_KEYS) uu[uk].value.copy(_skyTmpA.set(pa[pk])).lerp(_skyTmpB.set(pb[pk]), u);
+  for (const [uk, pk] of SKY_NUM_KEYS) {
+    let va = pa[pk], vb = pb[pk];
+    if (uk === 'disc') { if (mesh === envSky) { va = Math.min(va, 3); vb = Math.min(vb, 3); } }
+    uu[uk].value = va + (vb - va) * u;
+  }
+  uu.sunDir.value.copy(dir);
+}
+
+function snapshotTheme(a, b, u, name) {
+  const L = (x, y) => x + (y - x) * u;
+  return {
+    sunDir: a.sunDir.clone().lerp(b.sunDir, u).normalize(),
+    skySunDir: a.skySunDir.clone().lerp(b.skySunDir, u).normalize(),
+    sun: a.sun.clone().lerp(b.sun, u),
+    sunI: L(a.sunI, b.sunI), hemiI: L(a.hemiI, b.hemiI),
+    hemiSky: a.hemiSky.clone().lerp(b.hemiSky, u),
+    hemiGround: a.hemiGround.clone().lerp(b.hemiGround, u),
+    env: L(a.env, b.env), exp: L(a.exp, b.exp), night: L(a.night, b.night),
+    fog: a.fog.clone().lerp(b.fog, u), fogD: L(a.fogD, b.fogD),
+    skyName: u < 0.5 ? a.skyName : b.skyName,
+    name,
+  };
+}
+
+// Swap the environment map (PMREM) — done once, at the veiled midpoint of a transition
+let envSwapName = null;
+function swapEnvironment(name, sunDirForSky) {
+  envSwapName = name;
+  glowCards.visible = name === 'night';
+  setMapSkyEnv(name, sunDirForSky);
+  const inWalkCtx = (walk && walk.owns) || (courtyardView && courtyardView.active);
+  if (inWalkCtx && courtyardView && courtyardView.active && walkRenderer && walkPmrem) {
+    if (walkEnvRT) walkEnvRT.dispose();
+    walkEnvRT = walkPmrem.fromScene(envScene, 0, 1, 5000);
+    scene.environment = walkEnvRT.texture;
+  }
+}
+
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+function finishThemeTransition() {
+  if (!themeAnim) return;
+  const an = themeAnim;
+  themeAnim = null;
+  const target = themeStateOf(an.name);
+  target.skyName = an.name;
+  applyThemeState(target, target, 1, an.name);
+  if (envSwapName !== an.name) swapEnvironment(an.name, target.skySunDir);
+  mapboxHost.setLight(an.name);
+  if (themeVeil) themeVeil.style.opacity = '0';
   markShadows();
+}
+
+function stepTheme(now) {
+  if (!themeAnim) return;
+  const an = themeAnim;
+  const t = Math.min(1, (now - an.t0) / THEME_DUR);
+  const u = easeInOutCubic(t);
+  applyThemeState(an.from, an.to, u, an.name);
+  // Mapbox lightPreset swap at the smooth midpoint, hidden under a ~450 ms atmospheric breath
+  if (!an.swapped && t >= 0.5) {
+    an.swapped = true;
+    mapboxHost.setLight(an.name);
+    swapEnvironment(an.name, an.to.skySunDir);
+    // restore interpolated sky (setMapSkyEnv writes the target preset exactly)
+    applyThemeState(an.from, an.to, u, an.name);
+  }
+  if (themeVeil) {
+    const w = Math.max(0, 1 - Math.abs(t - 0.5) / 0.17); // ~450 ms wide bell around the midpoint
+    themeVeil.style.opacity = (w * w * (3 - 2 * w)).toFixed(3);
+  }
+  if (Math.floor(t * 8) !== an.shadowStep) { an.shadowStep = Math.floor(t * 8); shadowDirty = true; }
+  if (t >= 1) { finishThemeTransition(); return; }
+  mapboxHost.triggerRepaint();
+  if ((walk && walk.owns) || (courtyardView && courtyardView.active)) requestAnimationFrame(stepTheme);
+}
+
+function applyMode(name, instant = false) {
+  if (!MODES[name]) return;
+  const prevName = mode;
+  mode = name;
+  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === name));
+
+  const canAnimate = !instant && !SHOT && themeCur && prevName !== name;
+  if (themeAnim) { themeAnim = null; }
+  if (!canAnimate) {
+    const target = themeStateOf(name);
+    target.skyName = name;
+    applyThemeState(target, target, 1, name);
+    swapEnvironment(name, target.skySunDir);
+    mapboxHost.setLight(name);
+    if (themeVeil) themeVeil.style.opacity = '0';
+    markShadows();
+    return;
+  }
+
+  const from = { ...themeCur };
+  const to = themeStateOf(name);
+  to.skyName = name;
+  from.skyName = from.skyName || prevName;
+  const veil = ensureThemeVeil();
+  veil.style.background = THEME_VEIL[name];
+  themeAnim = { from, to, name, t0: performance.now(), swapped: false, shadowStep: -1 };
+  if ((walk && walk.owns) || (courtyardView && courtyardView.active)) requestAnimationFrame(stepTheme);
+  mapboxHost.triggerRepaint();
 }
 
 function setMapStyle(name) {
