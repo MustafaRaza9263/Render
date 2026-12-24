@@ -86,7 +86,7 @@ const CHAPTERS = [
     caption: 'Meet the seven iconic towers: Elite, Oasis, Imperial, Alpha, Harmony, Cove, and Nexus — sculpted in harmony around a private urban sanctuary.',
     dur: 15.6,
     transDur: 1.6,
-    mode: 'day',
+    mode: 'dusk',
     highlights: ['plot'],
     chips: ['Elite', 'Oasis', 'Imperial', 'Alpha', 'Harmony', 'Cove', 'Nexus'],
     // Close-up steady hero angle framing all seven towers — gentle 8° drift only
@@ -158,9 +158,10 @@ const CHAPTERS = [
       { beds: '5 Bed', towers: 'Oasis',                   group: '5B' },
       { beds: '6 Bed', towers: 'Nexus Penthouses',        group: '6B' },
     ],
-    // Close-up steady architectural hero angle framing all seven towers — subtle 8° drift only
+    fullOrbit: true,
+    // One complete 360° close-up revolution around the structure while showcasing 2 to 6 Bed residences
     from: { center: [67.0858, 24.9438], zoom: 17.35, pitch: 56, bearing: 192 },
-    to:   { center: [67.0858, 24.9438], zoom: 17.48, pitch: 58, bearing: 230 },
+    to:   { center: [67.0858, 24.9438], zoom: 17.42, pitch: 58, bearing: 552 },
     // Exact edge-tts WordBoundary cue timestamps (seconds from voiceover start)
     towerCues: [
       { atSec: 4.18,  towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',         group: '2B' },
@@ -183,7 +184,7 @@ const CHAPTERS = [
     chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
     // Majestic continuous pull-back, Dusk -> Luminous Nightfall with warm illuminated facades & windows
     from: { center: FRONT_LOGO, zoom: 18.90, pitch: 80, bearing: 134 },
-    to:   { center: FRONT_LOGO, zoom: 18.30, pitch: 74, bearing: 166 },
+    to:   { center: [67.0862, 24.9436], zoom: 15.15, pitch: 64, bearing: 174 },
   },
 ];
 const CSS = `
@@ -611,7 +612,7 @@ export function createTour({
       center: [lerp(ch.from.center[0], ch.to.center[0], u), lerp(ch.from.center[1], ch.to.center[1], u)],
       zoom: lerp(ch.from.zoom, ch.to.zoom, u),
       pitch: lerp(ch.from.pitch, ch.to.pitch, u),
-      bearing: lerpBearing(ch.from.bearing, ch.to.bearing, u),
+      bearing: ch.fullOrbit ? lerp(ch.from.bearing, ch.to.bearing, u) : lerpBearing(ch.from.bearing, ch.to.bearing, u),
     });
   }
 
