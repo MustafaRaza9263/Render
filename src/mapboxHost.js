@@ -101,6 +101,9 @@ export const MAP_VIEWS = {
   bridge:    { center: webToLngLat(-8, 16),   zoom: 17.95, pitch: 68, bearing: 132 },
   karachi:   { center: webToLngLat(16, -6),   zoom: 14.35, pitch: 54, bearing: 155 },
   courtyard: { center: webToLngLat(4, 6),     zoom: 18.45, pitch: 82, bearing: 158 },
+  // Front View: low-angle hero front elevation facing the “7 THE SEVEN TOWERS” podium emblem at the
+  // Shahrah-e-Pakistan × Rashid Minhas Road corner (camera stands on the interchange side, +Z front)
+  front:     { center: webToLngLat(-30, 40),  zoom: 17.05, pitch: 80, bearing: 146 },
 };
 
 export function createMapboxHost({
