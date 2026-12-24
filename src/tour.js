@@ -60,7 +60,8 @@ const CHAPTERS = [
     phasedDescent: true,
     highlights: ['plot'],
     chips: ['Plot LA-4 · FB Area Block 21', '7 Towers · 35 Storeys'],
-    // High above the clouds -> dive close to the 3D model, drop elevation low, and rotate gracefully around the towers
+    // Opens on the previous high establishing view over Karachi (the "Karachi" label clearly visible) while the clouds part,
+    // then one continuous silky dive down close to the seven towers, lowering elevation and rotating around Plot LA-4
     from: { center: [67.0810, 24.9410], zoom: 11.80, pitch: 18, bearing: 118 },
     to:   { center: [67.08655, 24.94535], zoom: 16.58, pitch: 65, bearing: 172 },
   },
@@ -579,7 +580,8 @@ export function createTour({
       clouds.style.opacity = '0';
       return;
     }
-    const fade = 1 - EASE.outQuart(Math.min(1, progress / 0.55));
+    // Parting mist: starts translucent so the high establishing view (incl. the "Karachi" label) reads clearly
+    const fade = 0.5 * (1 - EASE.outQuart(Math.min(1, progress / 0.34)));
     const scale = 1 + EASE.outQuart(Math.min(1, progress / 0.65)) * 0.45;
     clouds.style.opacity = fade.toFixed(3);
     clouds.style.transform = `scale(${scale.toFixed(3)})`;
@@ -587,10 +589,13 @@ export function createTour({
 
   function applyMapChapterAt(ch, t) {
     if (ch.phasedDescent) {
-      // Scene 1: fast cloud dive close to the model, drop elevation low, then smoothly rotate around the towers
-      const uz = EASE.outQuart(Math.min(1, t / 0.68));
-      const up = EASE.cinema(Math.max(0, Math.min(1, (t - 0.10) / 0.72)));
-      const ub = EASE.cinema(t);
+      // Scene 1: hold the high Karachi establishing view while the clouds part, then one continuous
+      // ease-in-out dive close to the model, dropping elevation low and rotating around the towers
+      const HOLD = 0.20;
+      const td = Math.max(0, Math.min(1, (t - HOLD) / (1 - HOLD)));
+      const uz = EASE.cinema(td);
+      const up = EASE.cinema(Math.min(1, td / 0.92));
+      const ub = EASE.cinema(td);
       applyMapPose({
         center: [lerp(ch.from.center[0], ch.to.center[0], uz), lerp(ch.from.center[1], ch.to.center[1], uz)],
         zoom: lerp(ch.from.zoom, ch.to.zoom, uz),

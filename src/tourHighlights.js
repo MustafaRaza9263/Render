@@ -15,11 +15,14 @@ export const LUCKY_ONE_CENTER = [67.087091, 24.932293];
 const LUCKY_ONE_POLY = [[67.086445,24.932959],[67.086454,24.932848],[67.086476,24.932599],[67.086537,24.932603],[67.08656,24.932328],[67.086449,24.93232],[67.086456,24.932239],[67.086632,24.932252],[67.086672,24.93178],[67.08651,24.931769],[67.086515,24.931714],[67.086557,24.931717],[67.08657,24.931565],[67.08789,24.931658],[67.087838,24.932265],[67.087734,24.932258],[67.087703,24.932615],[67.087636,24.93261],[67.0876,24.933038],[67.086902,24.932989],[67.086908,24.932915],[67.086694,24.9329],[67.086687,24.932976],[67.086445,24.932959]];
 
 // Verified OSM road-snapped polylines (ordered flowing toward/through Plot LA-4)
+// RASHID_COORDS = centreline between the two OSM Rashid Minhas Road carriageways (north of the
+// Shahrah-e-Pakistan interchange -> through the interchange viaduct directly IN FRONT of Plot LA-4 ->
+// south past Lucky One Mall). Source: OSM ways 791855296/176084968 ... 1392199815 (Overpass).
 const M9_COORDS = [[67.115052,24.970269],[67.114177,24.969342],[67.113878,24.968918],[67.113469,24.968467],[67.111577,24.966433],[67.110318,24.965118],[67.108851,24.963599],[67.108109,24.962869],[67.107707,24.962492],[67.107506,24.962316],[67.106764,24.961671],[67.105966,24.961002],[67.105161,24.960342],[67.105127,24.960315],[67.104902,24.96013],[67.104124,24.959533],[67.102875,24.958539],[67.100401,24.956536],[67.100258,24.956425],[67.098412,24.954939],[67.098068,24.954663],[67.097471,24.954197],[67.096463,24.953395],[67.094508,24.95186],[67.093916,24.951396],[67.09352,24.951107],[67.093302,24.950932],[67.092915,24.950632],[67.092889,24.950608],[67.092263,24.950079],[67.090933,24.949],[67.089807,24.948056],[67.088173,24.946743],[67.088067,24.946649],[67.0878,24.946446],[67.087532,24.946251],[67.08742,24.94617]];
 const SHAHRAH_COORDS = [[67.071506,24.933493],[67.072842,24.934542],[67.073369,24.934956],[67.073877,24.935342],[67.074948,24.936187],[67.075885,24.936932],[67.076771,24.937651],[67.077867,24.938512],[67.078451,24.939002],[67.078713,24.939234],[67.080239,24.940422],[67.080375,24.940532],[67.080602,24.94071],[67.080751,24.940834],[67.081217,24.941221],[67.082188,24.941973],[67.082808,24.942453],[67.083302,24.942842],[67.084003,24.943424],[67.084346,24.943685],[67.084644,24.943919],[67.084818,24.944056],[67.085162,24.944343],[67.085839,24.944891],[67.086019,24.945043],[67.086196,24.945193],[67.086442,24.945381],[67.087397,24.946153],[67.08742,24.94617]];
-const RASHID_COORDS = [[67.085978,24.918116],[67.086425,24.920725],[67.086575,24.921495],[67.086606,24.921662],[67.086703,24.922223],[67.086811,24.922829],[67.087021,24.923828],[67.087109,24.924259],[67.087158,24.924497],[67.087279,24.925077],[67.087344,24.925388],[67.087439,24.925884],[67.087503,24.926227],[67.087574,24.926606],[67.087713,24.927319],[67.087756,24.927545],[67.087792,24.927739],[67.087846,24.928019],[67.087974,24.928718],[67.088196,24.929842],[67.088332,24.930651],[67.08843,24.931317],[67.088496,24.931849],[67.088535,24.932425],[67.088547,24.933349],[67.088544,24.933721],[67.088535,24.93446],[67.088479,24.935562],[67.088438,24.936211],[67.088434,24.93628],[67.088342,24.937487],[67.088306,24.937876],[67.088111,24.940319],[67.088062,24.940858],[67.088022,24.941276],[67.087845,24.943263],[67.087833,24.9434],[67.087775,24.943984],[67.087735,24.944353],[67.08759,24.945582],[67.087534,24.946134],[67.08742,24.94617]];
+const RASHID_COORDS = [[67.079919,24.951635],[67.080222,24.951201],[67.080524,24.950767],[67.080819,24.950329],[67.081116,24.949891],[67.081413,24.949454],[67.081705,24.949014],[67.081995,24.948573],[67.082269,24.948124],[67.082537,24.947672],[67.082801,24.947218],[67.083056,24.946759],[67.08328,24.946287],[67.083498,24.945813],[67.083675,24.94533],[67.083863,24.944867],[67.084094,24.944408],[67.084267,24.943918],[67.084436,24.943428],[67.084593,24.942934],[67.084718,24.942433],[67.084816,24.941927],[67.084874,24.941416],[67.084906,24.940902],[67.08493,24.940388],[67.084974,24.939876],[67.085019,24.939363],[67.085072,24.938851],[67.085125,24.938339],[67.08518,24.937827],[67.085234,24.937314],[67.085294,24.936803],[67.085355,24.936292],[67.08541,24.93578],[67.085462,24.935267],[67.085515,24.934755],[67.085563,24.934243],[67.085608,24.93373],[67.085669,24.933219],[67.085742,24.932709],[67.085868,24.932208],[67.086002,24.931709],[67.086182,24.931224],[67.086417,24.930761],[67.086675,24.930308],[67.086948,24.929862],[67.087254,24.929433],[67.087593,24.929022],[67.087945,24.928621],[67.0883,24.928221],[67.088656,24.927823],[67.089004,24.927419],[67.089356,24.927017],[67.089708,24.926615],[67.090059,24.926213],[67.090406,24.925807],[67.090748,24.9254],[67.091087,24.924989],[67.091425,24.924577],[67.091773,24.924173],[67.092119,24.923767],[67.092457,24.923355],[67.092787,24.922939],[67.093118,24.922522]];
 const LEW_COORDS = [[67.079544,24.917268],[67.079659,24.918068],[67.079919,24.919912],[67.07995,24.920122],[67.080331,24.922362],[67.080353,24.922612],[67.080381,24.922812],[67.080473,24.923178],[67.08054,24.923367],[67.080614,24.923554],[67.080699,24.923738],[67.080792,24.923919],[67.080889,24.924094],[67.080998,24.924265],[67.081106,24.924433],[67.081218,24.9246],[67.08134,24.924758],[67.081474,24.924909],[67.081614,24.925055],[67.081756,24.9252],[67.081908,24.925338],[67.082065,24.925468],[67.082229,24.925594],[67.082394,24.925716],[67.082565,24.925832],[67.082744,24.925947],[67.082922,24.926052],[67.083106,24.926151],[67.083301,24.926241],[67.083501,24.926329],[67.083699,24.926414],[67.083898,24.9265],[67.084092,24.926585],[67.084291,24.926672],[67.084391,24.926714],[67.084486,24.926755],[67.084683,24.926836],[67.084886,24.926919],[67.085087,24.927003],[67.085286,24.927085],[67.085488,24.927167],[67.085685,24.927249],[67.08588,24.927332],[67.086071,24.92742],[67.086259,24.92751],[67.086441,24.9276],[67.086618,24.927691],[67.086789,24.927783],[67.086956,24.927875],[67.087116,24.927968],[67.087272,24.928062],[67.087426,24.928158],[67.087576,24.928254],[67.087727,24.928349],[67.088465,24.928848],[67.088778,24.929076],[67.089076,24.929353],[67.089357,24.929639],[67.089547,24.929897],[67.089727,24.930149],[67.08993,24.930467],[67.090095,24.930764],[67.090265,24.931147],[67.090403,24.931496],[67.090502,24.931905],[67.09067,24.932821],[67.09084,24.933758],[67.090925,24.934436],[67.090985,24.935385],[67.090994,24.935986],[67.090955,24.936602],[67.09088,24.937322],[67.090771,24.937953],[67.090584,24.938696],[67.090174,24.940056],[67.090023,24.94057],[67.089843,24.94118],[67.089613,24.942034],[67.08951,24.942345],[67.089394,24.942732],[67.089231,24.943267],[67.089082,24.943724],[67.088968,24.944112],[67.08886,24.944436],[67.088727,24.944751],[67.088616,24.945041],[67.088519,24.94529],[67.088478,24.945461],[67.088451,24.945723],[67.088465,24.945964],[67.088511,24.946192],[67.088572,24.946372],[67.088637,24.946513],[67.088745,24.946693],[67.08881,24.946773],[67.088934,24.946925],[67.089185,24.947164],[67.089524,24.947476],[67.089744,24.947846]];
-const LUCKY_CONNECTOR = [[67.087091,24.932293],[67.088535,24.932425],[67.088547,24.933349],[67.088535,24.93446],[67.088479,24.935562],[67.088342,24.937487],[67.088111,24.940319],[67.088022,24.941276],[67.087845,24.943263],[67.087735,24.944353],[67.087534,24.946134],[67.08675,24.94592]];
+const LUCKY_CONNECTOR = [[67.087091,24.932293],[67.085931,24.931957],[67.085868,24.932208],[67.085742,24.932709],[67.085669,24.933219],[67.085608,24.93373],[67.085515,24.934755],[67.08541,24.93578],[67.085294,24.936803],[67.08518,24.937827],[67.085072,24.938851],[67.084974,24.939876],[67.084906,24.940902],[67.084816,24.941927],[67.084718,24.942433],[67.084593,24.942934],[67.084436,24.943428],[67.084267,24.943918],[67.084094,24.944408],[67.0851,24.94455],[67.0859,24.94475]];
 
 function buildPlotPolygon() {
   const { c, r, from, to } = site.boundary.arc;
@@ -539,23 +542,27 @@ export function createTourHighlights(map) {
 }
 
 // ---------------- Sleek 3D Architectural Tower Highlighter (Three.js) ----------------
-// Highlights individual 3D towers cleanly with a luminous champagne-gold crown rim,
-// razor-thin vertical architectural corner fins, and a subtle warm podium-to-sky aura.
-// Zero shared-material mutation, zero floating text over the models, 100% restored on exit.
+// v5: NO full-body tint — the tower facade stays 100% crisp, natural and uncovered.
+// The active tower is framed by architectural light only:
+//   - a luminous champagne-gold / warm-white double-ring rooftop crown (crisp perimeter light-bars on the roofline)
+//   - four razor-slim vertical corner light-edges (sit just outside the corners, never covering windows)
+//   - a soft upward rooftop beacon + a thin floating halo ring hovering above the crown
+//   - a crisp podium-base perimeter glow with a faint ground pool
+// Clearly visible in daylight and dusk; zero shared-material mutation; 100% restored on exit.
 export function createTowerHighlighter(scene, realApi, triggerRepaint = () => {}) {
   const root = new THREE.Group();
   root.name = 'TourTowerHighlights';
   root.visible = false;
   scene.add(root);
 
-  const entries = new Map(); // towerId -> { group, rimMat, edgeMat, baseMat, sheathMat, target, current }
+  const entries = new Map(); // towerId -> { group, mats..., target, current }
   let built = false;
   let raf = 0;
   let lastT = 0;
   let pulseT = 0;
 
   // Exact tower-local OBB footprints from public/models/seven/types/map.json (+1.4m outward pad so
-  // highlights wrap cleanly OUTSIDE the 130m tower facades and balconies with zero occlusion!)
+  // the light lines sit cleanly OUTSIDE the 130m tower facades and balconies with zero occlusion!)
   const FOOTPRINT = {
     T1: { w: 49.8, d: 34.2, y0: 27.6, y1: 130.6 }, // Elite    (47.05 x 31.35)
     T2: { w: 33.0, d: 51.2, y0: 27.6, y1: 130.6 }, // Oasis    (30.25 x 48.40)
@@ -566,19 +573,46 @@ export function createTowerHighlighter(scene, realApi, triggerRepaint = () => {}
     T7: { w: 50.6, d: 27.6, y0: 27.6, y1: 130.6 }, // Nexus    (47.80 x 24.80)
   };
 
-  function makeSheathMat() {
+  function lightMat(color, blending = THREE.NormalBlending) {
+    return new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      blending,
+    });
+  }
+
+  // Four thin bars forming a rectangular perimeter frame (w x d) — crisp architectural light-bar
+  function addFrame(g, mat, w, d, y, t, h, order = 7) {
+    const hw = w * 0.5, hd = d * 0.5;
+    const bars = [
+      [w + t, h, t, 0, -hd],
+      [w + t, h, t, 0,  hd],
+      [t, h, d + t, -hw, 0],
+      [t, h, d + t,  hw, 0],
+    ];
+    for (const [bw, bh, bd, bx, bz] of bars) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+      m.position.set(bx, y, bz);
+      m.renderOrder = order;
+      g.add(m);
+    }
+  }
+
+  function verticalFadeMat(color, power, blending) {
     return new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       fog: false,
       toneMapped: false,
-      blending: THREE.NormalBlending,
+      blending,
       uniforms: {
         uAlpha: { value: 0 },
-        uPulse: { value: 0 },
-        uColorA: { value: new THREE.Color('#f0a828') },
-        uColorB: { value: new THREE.Color('#ffe28a') },
+        uColor: { value: new THREE.Color(color) },
+        uPower: { value: power },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -589,48 +623,48 @@ export function createTowerHighlighter(scene, realApi, triggerRepaint = () => {}
       `,
       fragmentShader: `
         uniform float uAlpha;
-        uniform float uPulse;
-        uniform vec3 uColorA;
-        uniform vec3 uColorB;
+        uniform vec3 uColor;
+        uniform float uPower;
         varying vec2 vUv;
         void main() {
-          float y = vUv.y;
-          float topRim = smoothstep(0.92, 1.0, y);
-          float botRim = 1.0 - smoothstep(0.0, 0.08, y);
-          float body = 0.28 + 0.14 * (1.0 - y) + 0.04 * uPulse;
-          float a = clamp((body + topRim * 0.42 + botRim * 0.36) * uAlpha, 0.0, 0.85);
-          vec3 col = mix(uColorA, uColorB, clamp(topRim * 0.75 + botRim * 0.55 + y * 0.22, 0.0, 1.0));
-          gl_FragColor = vec4(col, a);
+          // uv.y: 0 at bottom -> 1 at top. Fade upward, soften the vertical side edges.
+          float up = pow(1.0 - clamp(vUv.y, 0.0, 1.0), uPower);
+          float side = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+          gl_FragColor = vec4(uColor, up * side * uAlpha);
         }
       `,
     });
   }
 
-  function makeOpenBoxSideGeo(w, h, d) {
-    // Open-ended 4-wall vertical sheath (no top/bottom cap so rooftop stays crisp)
-    const hw = w * 0.5, hd = d * 0.5;
-    const verts = [
-      // front (+z)
-      -hw, 0,  hd,   hw, 0,  hd,   hw, h,  hd,  -hw, h,  hd,
-      // back (-z)
-       hw, 0, -hd,  -hw, 0, -hd,  -hw, h, -hd,   hw, h, -hd,
-      // right (+x)
-       hw, 0,  hd,   hw, 0, -hd,   hw, h, -hd,   hw, h,  hd,
-      // left (-x)
-      -hw, 0, -hd,  -hw, 0,  hd,  -hw, h,  hd,  -hw, h, -hd,
-    ];
-    const uvs = [];
-    const idx = [];
-    for (let f = 0; f < 4; f++) {
-      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
-      const b = f * 4;
-      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(idx);
-    return geo;
+  function radialPoolMat(color) {
+    return new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uAlpha: { value: 0 }, uColor: { value: new THREE.Color(color) } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uAlpha;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          // rectangular perimeter falloff: bright just outside the podium edge, fading outward
+          vec2 p = abs(vUv - 0.5) * 2.0;
+          float e = max(p.x, p.y);
+          float ring = smoothstep(0.62, 0.80, e) * (1.0 - smoothstep(0.80, 1.0, e));
+          gl_FragColor = vec4(uColor, ring * uAlpha);
+        }
+      `,
+    });
   }
 
   function ensureBuilt() {
@@ -648,89 +682,74 @@ export function createTowerHighlighter(scene, realApi, triggerRepaint = () => {}
       const hw = fp.w * 0.5;
       const hd = fp.d * 0.5;
 
-      // 1. Luminous translucent champagne-gold architectural facade sheath (NormalBlending, 100% visible in daylight)
-      const sheathMat = makeSheathMat();
-      const sheath = new THREE.Mesh(makeOpenBoxSideGeo(fp.w, h, fp.d), sheathMat);
-      sheath.position.y = fp.y0;
-      sheath.renderOrder = 6;
-      g.add(sheath);
+      // 1. Rooftop crown — double ring of crisp light-bars framing the roofline
+      const crownMat = lightMat('#fff1c4');            // warm-white upper ring
+      const crownLowMat = lightMat('#f6c75e');         // champagne-gold lower ring
+      addFrame(g, crownMat, fp.w + 0.6, fp.d + 0.6, fp.y1 + 0.9, 0.85, 1.15, 8);
+      addFrame(g, crownLowMat, fp.w + 1.8, fp.d + 1.8, fp.y1 - 1.3, 0.55, 0.6, 8);
 
-      // 2. Bold 3D solid glowing champagne-gold rooftop crown bezel
-      const rimMat = new THREE.MeshBasicMaterial({
-        color: '#ffe082',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const barT = 1.05;
-      const barH = 2.6;
-      const crownBars = [
-        [fp.w + barT, barH, barT, 0, fp.y1, -hd],
-        [fp.w + barT, barH, barT, 0, fp.y1,  hd],
-        [barT, barH, fp.d, -hw, fp.y1, 0],
-        [barT, barH, fp.d,  hw, fp.y1, 0],
-      ];
-      for (const [bw, bh, bd, bx, by, bz] of crownBars) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), rimMat);
-        m.position.set(bx, by, bz);
-        m.renderOrder = 7;
-        g.add(m);
-      }
-
-      // 3. Four crisp 3D vertical corner light-pillars
-      const edgeMat = new THREE.MeshBasicMaterial({
-        color: '#f5be3e',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const edgeGeo = new THREE.BoxGeometry(0.92, h, 0.92);
+      // 2. Four razor-slim vertical corner light-edges
+      const edgeMat = lightMat('#ffe6a3');
+      const edgeGeo = new THREE.BoxGeometry(0.55, h - 1.0, 0.55);
       for (const [cx, cz] of [[-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd]]) {
         const m = new THREE.Mesh(edgeGeo, edgeMat);
-        m.position.set(cx, fp.y0 + h * 0.5, cz);
+        m.position.set(cx, fp.y0 + (h - 1.0) * 0.5 + 1.0, cz);
         m.renderOrder = 7;
         g.add(m);
       }
 
-      // 4. Subtle pulsing golden halo bezel at podium base
-      const baseMat = new THREE.MeshBasicMaterial({
-        color: '#ffd972',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const baseT = 1.35;
-      const baseH = 1.8;
-      const baseY = fp.y0 + 0.9;
-      const baseBars = [
-        [fp.w + baseT * 2, baseH, baseT, 0, baseY, -(hd + 0.6)],
-        [fp.w + baseT * 2, baseH, baseT, 0, baseY,  (hd + 0.6)],
-        [baseT, baseH, fp.d + 1.2, -(hw + 0.6), baseY, 0],
-        [baseT, baseH, fp.d + 1.2,  (hw + 0.6), baseY, 0],
+      // 3. Soft upward rooftop beacon: four faint vertical light-veils rising from the crown, fading upward
+      const beaconMat = verticalFadeMat('#ffd98a', 1.8, THREE.AdditiveBlending);
+      const beaconH = 26;
+      const veilDefs = [
+        [fp.w + 0.6, 0, -(hd + 0.3), 0],
+        [fp.w + 0.6, 0,  (hd + 0.3), 0],
+        [fp.d + 0.6, -(hw + 0.3), 0, Math.PI / 2],
+        [fp.d + 0.6,  (hw + 0.3), 0, Math.PI / 2],
       ];
-      for (const [bw, bh, bd, bx, by, bz] of baseBars) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), baseMat);
-        m.position.set(bx, by, bz);
-        m.renderOrder = 7;
+      for (const [len, x, z, ry] of veilDefs) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(len, beaconH), beaconMat);
+        m.position.set(x, fp.y1 + 1.4 + beaconH * 0.5, z);
+        m.rotation.y = ry;
+        m.renderOrder = 6;
         g.add(m);
       }
+
+      // 4. Thin floating halo ring hovering above the crown
+      const halo = new THREE.Group();
+      const haloMat = lightMat('#fff4d2');
+      addFrame(halo, haloMat, fp.w + 4.2, fp.d + 4.2, 0, 0.42, 0.42, 8);
+      halo.position.y = fp.y1 + 7.5;
+      g.add(halo);
+
+      // 5. Crisp podium-base perimeter glow + faint ground pool
+      const baseMat = lightMat('#ffd972');
+      addFrame(g, baseMat, fp.w + 2.4, fp.d + 2.4, fp.y0 + 0.7, 0.9, 1.0, 7);
+      const poolMat = radialPoolMat('#ffcf6a');
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry((fp.w + 2.4) * 1.25, (fp.d + 2.4) * 1.25), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.y = fp.y0 + 0.25;
+      pool.renderOrder = 6;
+      g.add(pool);
 
       root.add(g);
-      entries.set(t.id, { group: g, rimMat, edgeMat, baseMat, sheathMat, target: 0, current: 0 });
+      entries.set(t.id, { group: g, halo, crownMat, crownLowMat, edgeMat, beaconMat, haloMat, baseMat, poolMat, target: 0, current: 0 });
     }
   }
 
   function applyEntry(e, v, pulse) {
     e.group.visible = v > 0.005;
     if (!e.group.visible) return;
-    e.sheathMat.uniforms.uAlpha.value = v;
-    e.sheathMat.uniforms.uPulse.value = pulse;
-    e.rimMat.opacity = v * (0.94 + 0.06 * pulse);
-    e.edgeMat.opacity = v * 0.88;
-    e.baseMat.opacity = v * (0.72 + 0.24 * pulse);
+    e.crownMat.opacity = v;
+    e.crownLowMat.opacity = v * 0.92;
+    e.edgeMat.opacity = v * (0.86 + 0.1 * pulse);
+    e.beaconMat.uniforms.uAlpha.value = v * (0.34 + 0.1 * pulse);
+    e.haloMat.opacity = v * (0.7 + 0.25 * pulse);
+    e.baseMat.opacity = v * (0.8 + 0.18 * pulse);
+    e.poolMat.uniforms.uAlpha.value = v * (0.32 + 0.14 * pulse);
+    // gentle architectural light sweep: halo breathes up/down by ~0.8 m
+    e.halo.position.y = e.halo.userData.baseY ?? (e.halo.userData.baseY = e.halo.position.y);
+    e.halo.position.y = e.halo.userData.baseY + (pulse - 0.5) * 1.6;
   }
 
   function startAnim() {
@@ -740,7 +759,7 @@ export function createTowerHighlighter(scene, realApi, triggerRepaint = () => {}
       raf = 0;
       const dt = Math.min((now - lastT) / 1000, 0.05);
       lastT = now;
-      pulseT += dt * 3.2;
+      pulseT += dt * 2.4;
       const pulse = 0.5 + 0.5 * Math.sin(pulseT);
       const k = 1 - Math.exp(-9.0 * dt);
       let anyVisible = false;
