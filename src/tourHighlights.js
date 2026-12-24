@@ -174,7 +174,7 @@ export function createTourHighlights(map) {
       markerGroups.roads.push(
         makeArrowCallout([67.0912, 24.9492], 'M-9 Motorway', 'se', 40, 14),
         makeArrowCallout([67.0762, 24.9372], 'Shahrah-e-Pakistan', 'se', 36, 14),
-        makeArrowCallout([67.0883, 24.9388], 'Rashid Minhas Rd', 'nw', 34, 14),
+        makeArrowCallout([67.08480, 24.94210], 'Rashid Minhas Rd', 'ne', 58, 16),  // tip ON RASHID_COORDS, east of Plot LA-4, leader angled up-right
         makeArrowCallout([67.082565, 24.925832], 'Lyari Expressway', 'se', 34, 14),
       );
     }

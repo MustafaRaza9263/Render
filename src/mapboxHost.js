@@ -103,7 +103,7 @@ export const MAP_VIEWS = {
   courtyard: { center: webToLngLat(4, 6),     zoom: 18.45, pitch: 82, bearing: 158 },
   // Front View: low-angle hero front elevation facing the “7 THE SEVEN TOWERS” podium emblem at the
   // Shahrah-e-Pakistan × Rashid Minhas Road corner (camera stands on the interchange side, +Z front)
-  front:     { center: webToLngLat(-30, 40),  zoom: 17.05, pitch: 80, bearing: 146 },
+  front:     { center: webToLngLat(28, 78),   zoom: 18.90, pitch: 80, bearing: 146 },
 };
 
 export function createMapboxHost({
