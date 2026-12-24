@@ -1,5 +1,5 @@
 // 4K Hollywood / Netflix-Grade Multi-Cut Cinematic Guided Tour for The Seven (Plot LA-4, Karachi).
-// 8 Narrated Chapters · 19 Distinct Purposeful Cinema Shots · Varied Speeds, Angles, Elevations & Directions.
+// 8 Narrated Chapters · One unbroken smooth camera move per chapter · Steady hero angle while towers are highlighted
 // - 100% synchronized Mapbox + Three.js lighting (Day / Dusk / Night) via single applyMode() source of truth
 // - Vivid multi-comet animated golden highway light-streams (M-9, Shahrah-e-Pakistan, Rashid Minhas Rd, Lyari Expressway)
 // - Sleek Three.js 3D architectural tower highlighting paired with lower-third editorial specs (ZERO text over 3D models!)
@@ -43,288 +43,150 @@ const EASE = {
 };
 
 // 8 Chapters · 19 Distinct Cinema Shots (~86s total, tightly timed to neural voiceover clips)
+// 8 Chapters · ONE unbroken, silky-smooth camera move per chapter (no mid-chapter cuts).
+// Each chapter has its own distinct angle & elevation for variety across the tour; between Mapbox
+// chapters the camera glides smoothly from the previous end pose into the next start pose.
 const CHAPTERS = [
   {
     eyebrow: 'THE SEVEN · KARACHI',
     title: 'A Landmark Above the Skyline',
     caption: 'High above Karachi, a new architectural signature emerges — seven 35-storey towers rising as one landmark on Plot LA-4.',
+    dur: 12.2,
+    transDur: 0,
     mode: 'day',
+    clouds: true,
     highlights: ['plot'],
     chips: ['Plot LA-4 · FB Area Block 21', '7 Towers · 35 Storeys'],
-    shots: [
-      {
-        // Shot 1A: Fast speed-ramp high-altitude dive breaking through volumetric clouds
-        dur: 5.2,
-        ease: 'speedRamp',
-        clouds: true,
-        from: { center: [67.0810, 24.9410], zoom: 11.15, pitch: 18, bearing: 118 },
-        to:   { center: SITE,               zoom: 14.40, pitch: 54, bearing: 152 },
-      },
-      {
-        // Shot 1B: Crisp cut to a low, sweeping heroic wide-angle approach skimming toward the seven towers
-        dur: 6.4,
-        ease: 'glide',
-        cut: 'hard',
-        from: { center: [67.0852, 24.9448], zoom: 15.65, pitch: 68, bearing: 196 },
-        to:   { center: SITE,               zoom: 16.55, pitch: 64, bearing: 158 },
-      },
-    ],
+    // One continuous dive from high above the clouds down onto Plot LA-4
+    from: { center: [67.0810, 24.9410], zoom: 11.80, pitch: 18, bearing: 118 },
+    to:   { center: SITE,               zoom: 15.80, pitch: 58, bearing: 156 },
   },
   {
     eyebrow: 'CITY CONNECTIVITY',
     title: 'Four Express Arteries',
     caption: 'Anchored directly at the Shahrah-e-Pakistan & Rashid Minhas interchange, with seamless access to Lyari Expressway and the M-9 Motorway.',
+    dur: 10.6,
+    transDur: 1.5,
     mode: 'dusk',
     highlights: ['roads', 'plot'],
     chips: ['M-9 Motorway', 'Shahrah-e-Pakistan', 'Rashid Minhas Rd', 'Lyari Expressway'],
-    shots: [
-      {
-        // Shot 2A: High angled God's-eye establishing shot showing all 4 glowing golden arteries
-        dur: 3.5,
-        ease: 'outQuart',
-        cut: 'dip',
-        from: { center: INTERCHANGE, zoom: 13.05, pitch: 48, bearing: 112 },
-        to:   { center: INTERCHANGE, zoom: 13.85, pitch: 56, bearing: 138 },
-      },
-      {
-        // Shot 2B: Fast, low dynamic tracking shot sweeping along Lyari Expressway & Shahrah-e-Pakistan interchange
-        dur: 3.2,
-        ease: 'glide',
-        cut: 'hard',
-        from: { center: LEW_MID,     zoom: 14.85, pitch: 66, bearing: 168 },
-        to:   { center: INTERCHANGE, zoom: 15.35, pitch: 64, bearing: 198 },
-      },
-      {
-        // Shot 2C: Opposite-direction reverse angle pulling swiftly across Rashid Minhas Road into Plot LA-4
-        dur: 3.2,
-        ease: 'push',
-        cut: 'hard',
-        from: { center: RASHID_MID, zoom: 14.65, pitch: 62, bearing: 26 },
-        to:   { center: SITE,       zoom: 15.55, pitch: 58, bearing: -14 },
-      },
-    ],
+    // One sweeping high aerial pan showing all 4 glowing golden arteries converging on Plot LA-4
+    from: { center: [67.0880, 24.9420], zoom: 12.75, pitch: 42, bearing: 112 },
+    to:   { center: INTERCHANGE,        zoom: 13.55, pitch: 52, bearing: 152 },
   },
   {
     eyebrow: 'NEIGHBORHOOD LANDMARK',
     title: 'Steps From Lucky One Mall',
     caption: 'Just two minutes down Rashid Minhas Road lies Karachi’s premier retail, cinema, and dining destination.',
+    dur: 11.4,
+    transDur: 1.5,
     mode: 'dusk',
     highlights: ['lucky', 'plot'],
     chips: ['Lucky One Mall · 1.3 km', '2 Min · Rashid Minhas Rd'],
-    shots: [
-      {
-        // Shot 3A: Sweeping medium-altitude orbit around the glowing 3D champagne-gold Lucky One Mall volume
-        dur: 5.2,
-        ease: 'glide',
-        cut: 'hard',
-        from: { center: LUCKY_ONE_CENTER, zoom: 16.05, pitch: 62, bearing: 142 },
-        to:   { center: LUCKY_ONE_CENTER, zoom: 16.45, pitch: 66, bearing: 214 },
-      },
-      {
-        // Shot 3B: Fast directional glide following the luminous golden light-stream straight up Rashid Minhas Rd onto Plot LA-4
-        dur: 5.4,
-        ease: 'speedRamp',
-        cut: 'hard',
-        from: { center: LUCKY_ONE_CENTER, zoom: 15.55, pitch: 64, bearing: 10 },
-        to:   { center: SITE,             zoom: 16.15, pitch: 60, bearing: -12 },
-      },
-    ],
+    // One continuous glide from Lucky One Mall's glowing 3D volume along Rashid Minhas Rd toward Plot LA-4
+    from: { center: LUCKY_ONE_CENTER, zoom: 15.85, pitch: 60, bearing: 186 },
+    to:   { center: LUCKY_MID,        zoom: 15.25, pitch: 57, bearing: 168 },
   },
   {
     eyebrow: 'PLOT LA-4 MASTERPLAN',
     title: 'Seven Iconic Towers',
     caption: 'Elite, Oasis, Imperial, Alpha, Harmony, Cove, and Nexus — sculpted in harmony around a private urban sanctuary.',
+    dur: 12.4,
+    transDur: 1.6,
     mode: 'day',
     highlights: ['plot'],
     chips: ['Elite', 'Oasis', 'Imperial', 'Alpha', 'Harmony', 'Cove', 'Nexus'],
-    shots: [
-      {
-        // Shot 4A: Sweeping low-angle dramatic orbit from Southwest catching the full 7-tower silhouette
-        dur: 3.6,
-        ease: 'glide',
-        cut: 'dip',
-        highlightTowers: ['T1', 'T2'],
-        shotSpec: 'FRONTAGE TOWERS · ELITE & OASIS',
-        from: { center: SITE, zoom: 16.25, pitch: 68, bearing: 208 },
-        to:   { center: SITE, zoom: 16.65, pitch: 65, bearing: 156 },
-      },
-      {
-        // Shot 4B: High diagonal bird's-eye sweep from Northeast looking down across rooflines & Connect skybridges
-        dur: 3.5,
-        ease: 'glide',
-        cut: 'hard',
-        highlightTowers: ['T3', 'T4', 'T6'],
-        shotSpec: 'CENTRAL SANCTUARY · IMPERIAL, ALPHA & COVE',
-        from: { center: SITE, zoom: 16.35, pitch: 48, bearing: 32 },
-        to:   { center: SITE, zoom: 16.80, pitch: 56, bearing: 82 },
-      },
-      {
-        // Shot 4C: Fast tight upward-angled facade pass illuminating Harmony & Nexus
-        dur: 3.9,
-        ease: 'push',
-        cut: 'hard',
-        highlightTowers: ['T5', 'T6', 'T7'],
-        shotSpec: 'NORTHERN CROWN · HARMONY, COVE & NEXUS',
-        from: { center: SITE, zoom: 16.85, pitch: 70, bearing: 292 },
-        to:   { center: SITE, zoom: 17.25, pitch: 66, bearing: 242 },
-      },
+    // SAME steady hero angle framing all seven towers — only a gentle ~10° drift + tiny zoom breath
+    from: { center: SITE, zoom: 16.15, pitch: 60, bearing: 176 },
+    to:   { center: SITE, zoom: 16.35, pitch: 61, bearing: 166 },
+    // 3D champagne-gold tower highlight steps across the towers (camera never changes angle for it)
+    towerCues: [
+      { at: 0.04, towers: ['T1'], spec: 'ELITE' },
+      { at: 0.18, towers: ['T2'], spec: 'OASIS' },
+      { at: 0.32, towers: ['T3'], spec: 'IMPERIAL' },
+      { at: 0.46, towers: ['T4'], spec: 'ALPHA' },
+      { at: 0.60, towers: ['T5'], spec: 'HARMONY' },
+      { at: 0.74, towers: ['T6'], spec: 'COVE' },
+      { at: 0.88, towers: ['T7'], spec: 'NEXUS' },
     ],
   },
   {
     eyebrow: 'INSIDE THE COMPOUND',
     title: 'Car-Free Courtyard Living',
     caption: 'Step into a serene, car-free landscaped courtyard where lush podium gardens open dramatically to 35 storeys overhead.',
+    dur: 12.0,
+    transDur: 0,
     mode: 'day',
     highlights: [],
     chips: ['Car-Free Landscaped Courtyard', 'Podium Gardens', '35-Storey Towers'],
-    shots: [
-      {
-        // Shot 5A: Energetic upward tilt-reveal from Central Courtyard looking straight up the soaring 35-storey towers
-        dur: 5.8,
-        ease: 'speedRamp',
-        cut: 'dip',
-        three: {
-          posFrom:  new THREE.Vector3(-17.0, 29.8, 17.0),
-          posTo:    new THREE.Vector3(-7.0, 30.2, 7.0),
-          lookFrom: new THREE.Vector3(16.0, 42.0, -14.0),
-          lookTo:   new THREE.Vector3(12.0, 114.0, -12.0),
-          fovFrom:  52,
-          fovTo:    64,
-        },
-      },
-      {
-        // Shot 5B: Smooth lateral Steadicam tracking shot from East Garden sweeping across the sunlit courtyard canopy
-        dur: 5.4,
-        ease: 'glide',
-        cut: 'hard',
-        three: {
-          posFrom:  new THREE.Vector3(20.0, 30.0, 14.0),
-          posTo:    new THREE.Vector3(8.0, 30.4, -8.0),
-          lookFrom: new THREE.Vector3(-24.0, 68.0, 8.0),
-          lookTo:   new THREE.Vector3(-28.0, 96.0, -18.0),
-          fovFrom:  58,
-          fovTo:    54,
-        },
-      },
-    ],
+    // One continuous upward look-up sweep inside the landscaped Central Courtyard (Three.js camera, zero chips)
+    three: {
+      posFrom:  new THREE.Vector3(-16.0, 29.8, 16.0),
+      posTo:    new THREE.Vector3(-6.0, 30.2, 6.0),
+      lookFrom: new THREE.Vector3(16.0, 44.0, -14.0),
+      lookTo:   new THREE.Vector3(12.0, 112.0, -12.0),
+      fovFrom:  54,
+      fovTo:    64,
+    },
   },
   {
     eyebrow: 'THE CONNECT @ 20F',
     title: 'Elevated Skybridge Community',
     caption: 'Walk The Connect on the 20th floor — uniting all seven towers with an infinity sky pool, wellness club, lounges, and gardens.',
+    dur: 12.4,
+    transDur: 0,
     mode: 'day',
     highlights: [],
     chips: ['Infinity Sky Pool', 'Fitness & Wellness Club', 'Sky Lounges', 'Rooftop Gardens'],
-    shots: [
-      {
-        // Shot 6A: Smooth forward Steadicam walk gliding right through the glass-truss skybridge corridor
-        dur: 6.0,
-        ease: 'glide',
-        cut: 'dip',
-        shotSpec: 'THE CONNECT @ 20F · SKYBRIDGE CORRIDOR',
-        three: {
-          posFrom:  new THREE.Vector3(-42.5, 75.95, 16.5),
-          posTo:    new THREE.Vector3(-31.0, 75.95, -2.5),
-          lookFrom: new THREE.Vector3(10.0, 80.0, 26.0),
-          lookTo:   new THREE.Vector3(22.0, 96.0, 0.0),
-          fovFrom:  58,
-          fovTo:    52,
-        },
-      },
-      {
-        // Shot 6B: Elevated parallax glide panning across the skybridge courtyard & sky-deck vista
-        dur: 5.8,
-        ease: 'cinema',
-        cut: 'hard',
-        shotSpec: 'INFINITY SKY POOL · WELLNESS CLUB · SKY LOUNGES',
-        three: {
-          posFrom:  new THREE.Vector3(-18.0, 78.2, 34.0),
-          posTo:    new THREE.Vector3(12.0, 79.0, 22.0),
-          lookFrom: new THREE.Vector3(24.0, 86.0, -18.0),
-          lookTo:   new THREE.Vector3(-26.0, 92.0, -24.0),
-          fovFrom:  54,
-          fovTo:    58,
-        },
-      },
-    ],
+    specLabel: 'THE CONNECT @ 20F · SKYBRIDGE CORRIDOR',
+    // One continuous forward Steadicam glide inside the 20th-floor skybridge (Three.js camera, zero pins)
+    three: {
+      posFrom:  new THREE.Vector3(-41.5, 75.95, 14.5),
+      posTo:    new THREE.Vector3(-32.2, 75.95, -0.8),
+      lookFrom: new THREE.Vector3(10.0, 82.0, 24.0),
+      lookTo:   new THREE.Vector3(18.0, 96.0, 2.0),
+      fovFrom:  56,
+      fovTo:    52,
+    },
   },
   {
     eyebrow: 'TAILORED RESIDENCES',
     title: '2 to 6 Bed Luxury Apartments',
     caption: 'From refined 2-bedroom residences to expansive 6-bedroom sky suites, every floor plan is crafted for natural light and openness.',
-    mode: 'dusk',
+    dur: 12.4,
+    transDur: 1.4,
+    mode: 'day',
     highlights: ['plot'],
     specs: [
       { beds: '2 Bed',     towers: 'Imperial & Alpha',        group: 'A' },
       { beds: '3 & 6 Bed', towers: 'Harmony, Cove & Nexus',   group: 'B' },
       { beds: '4 & 5 Bed', towers: 'Elite & Oasis',           group: 'C' },
     ],
-    shots: [
-      {
-        // Shot 7A: Dynamic close-up facade sweep along Imperial & Alpha (highlighted in 3D!)
-        dur: 4.0,
-        ease: 'glide',
-        cut: 'dip',
-        highlightTowers: ['T3', 'T4'],
-        activeSpecGroup: 'A',
-        shotSpec: '2 BED RESIDENCES · IMPERIAL & ALPHA',
-        from: { center: SITE, zoom: 16.95, pitch: 68, bearing: 108 },
-        to:   { center: SITE, zoom: 17.30, pitch: 64, bearing: 62 },
-      },
-      {
-        // Shot 7B: Opposite-direction sweep across Harmony, Cove & Nexus (highlighted in 3D!)
-        dur: 4.0,
-        ease: 'glide',
-        cut: 'hard',
-        highlightTowers: ['T5', 'T6', 'T7'],
-        activeSpecGroup: 'B',
-        shotSpec: '3 & 6 BED RESIDENCES · HARMONY, COVE & NEXUS',
-        from: { center: SITE, zoom: 16.85, pitch: 66, bearing: 304 },
-        to:   { center: SITE, zoom: 17.20, pitch: 62, bearing: 348 },
-      },
-      {
-        // Shot 7C: Sweeping golden-hour pass across Elite & Oasis (highlighted in 3D!)
-        dur: 4.0,
-        ease: 'push',
-        cut: 'hard',
-        highlightTowers: ['T1', 'T2'],
-        activeSpecGroup: 'C',
-        shotSpec: '4 & 5 BED RESIDENCES · ELITE & OASIS',
-        from: { center: SITE, zoom: 16.90, pitch: 68, bearing: 218 },
-        to:   { center: SITE, zoom: 17.25, pitch: 64, bearing: 168 },
-      },
+    // SAME steady, flattering architectural angle showing all towers — subtle ~9° drift only
+    from: { center: SITE, zoom: 16.30, pitch: 62, bearing: 150 },
+    to:   { center: SITE, zoom: 16.48, pitch: 62, bearing: 141 },
+    towerCues: [
+      { at: 0.06, towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',       group: 'A' },
+      { at: 0.37, towers: ['T5', 'T6', 'T7'], spec: '3 & 6 BED RESIDENCES · HARMONY, COVE & NEXUS', group: 'B' },
+      { at: 0.68, towers: ['T1', 'T2'],       spec: '4 & 5 BED RESIDENCES · ELITE & OASIS',      group: 'C' },
     ],
   },
   {
     eyebrow: 'KARACHI’S NEW ICON',
     title: 'Golden Hour to Nightfall',
     caption: 'As twilight settles over Karachi, The Seven illuminates the skyline — ready for you to explore.',
+    dur: 11.2,
+    transDur: 1.5,
     mode: 'dusk',
+    midMode: 'night',
+    midAt: 0.48,
     highlights: ['plot'],
     chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
-    shots: [
-      {
-        // Shot 8A: Dramatic golden-hour Dusk wide pull-back across the illuminated interchange & towers
-        dur: 4.4,
-        ease: 'glide',
-        cut: 'hard',
-        mode: 'dusk',
-        from: { center: SITE, zoom: 16.45, pitch: 64, bearing: 168 },
-        to:   { center: SITE, zoom: 15.85, pitch: 60, bearing: 132 },
-      },
-      {
-        // Shot 8B: Match cut into luminous Nightfall (100% synced Mapbox + 3D towers with warm glowing windows!)
-        dur: 5.2,
-        ease: 'outQuart',
-        cut: 'dip',
-        mode: 'night',
-        from: { center: SITE, zoom: 15.95, pitch: 62, bearing: 132 },
-        to:   { center: SITE, zoom: 15.35, pitch: 57, bearing: 96 },
-      },
-    ],
+    // One majestic continuous pull-back, Dusk → Nightfall with warm glowing apartment windows
+    from: { center: SITE, zoom: 16.40, pitch: 64, bearing: 160 },
+    to:   { center: SITE, zoom: 14.90, pitch: 50, bearing: 124 },
   },
 ];
-
 const CSS = `
 body.tour-on #ui,
 body.tour-on .fv-dock,
@@ -591,32 +453,29 @@ export function createTour({
   let paused = false;
   let ccEnabled = true;
   let chapterIdx = 0;
-  let shotIdx = 0;
-  let phase = 'play'; // 'play' | 'finale'
-  let shotElapsed = 0;
-  let chapterElapsed = 0;
+  let phase = 'play'; // 'trans' | 'play' | 'finale'
+  let elapsed = 0;
   let savedMode = 'day';
   let rafId = 0;
   let lastNow = 0;
   let cardTimer = 0;
-  let cutTimer = 0;
+  let midSwitched = false;
+  let cueIdx = -1;
+  let transStartPose = null;
+  let lastThree = null; // last applied Three.js pose (for silky Courtyard -> Connect glide)
+  let blendFrom = null; // Three.js pose we are gliding away from during a Three -> Three transition
 
-  // Scratch vectors for Three.js shots
+  // Scratch vectors for Three.js shots (0 per-frame GC allocation)
   const _pos = new THREE.Vector3();
   const _look = new THREE.Vector3();
 
-  function chapterTotalDur(ch) {
-    let s = 0;
-    for (const sh of ch.shots) s += sh.dur;
-    return s;
+  function getCurrentMapPose() {
+    const c = map.getCenter();
+    return { center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
   }
 
-  function triggerDipCut() {
-    clearTimeout(cutTimer);
-    cutVeil.classList.add('on');
-    cutTimer = setTimeout(() => {
-      cutVeil.classList.remove('on');
-    }, 140);
+  function applyMapPose(p) {
+    map.jumpTo({ center: p.center, zoom: p.zoom, pitch: p.pitch, bearing: p.bearing });
   }
 
   function updatePlayButton() {
@@ -639,15 +498,6 @@ export function createTour({
     elSub.classList.toggle('cc-off', !ccEnabled);
   }
 
-  function applyMapPose(p) {
-    map.jumpTo({
-      center: p.center,
-      zoom: p.zoom,
-      pitch: p.pitch,
-      bearing: p.bearing,
-    });
-  }
-
   function renderCard(ch, idx) {
     clearTimeout(cardTimer);
     card.classList.add('swap');
@@ -665,22 +515,45 @@ export function createTour({
         elExtra.innerHTML = '';
       }
       elCount.textContent = `0${idx + 1} / 0${CHAPTERS.length}`;
-      updateShotEditorial(ch.shots[shotIdx]);
+      setSpecLabel(ch.specLabel || '');
+      if (ch.towerCues) {
+        // Card content is (re)built after a short delay — restore the active tower cue readout
+        const cue = cueIdx >= 0 ? ch.towerCues[cueIdx] : null;
+        setSpecLabel(cue ? cue.spec : '');
+        const grp = cue && cue.group ? cue.group : '';
+        elExtra.querySelectorAll('.st-spec').forEach((el) => {
+          el.classList.toggle('lit', !!grp && el.dataset.grp === grp);
+        });
+      }
       card.classList.remove('swap');
       card.classList.add('on');
     }, 150);
   }
 
-  function updateShotEditorial(shot) {
-    if (shot && shot.shotSpec) {
-      elShotSpec.textContent = shot.shotSpec;
+  function setSpecLabel(text) {
+    if (text) {
+      elShotSpec.textContent = text;
       elShotSpec.classList.add('on');
     } else {
       elShotSpec.classList.remove('on');
     }
-    const activeGrp = shot && shot.activeSpecGroup ? shot.activeSpecGroup : '';
+  }
+
+  // Lower-third editorial readout + 3D champagne-gold tower highlight, stepped by chapter progress.
+  // The camera keeps the SAME steady angle throughout — only the light moves across the towers.
+  function applyTowerCues(ch, t) {
+    const cues = ch.towerCues;
+    if (!cues) return;
+    let idx = -1;
+    for (let i = 0; i < cues.length; i++) if (t >= cues[i].at) idx = i;
+    if (idx === cueIdx) return;
+    cueIdx = idx;
+    const cue = idx >= 0 ? cues[idx] : null;
+    if (towerHL) towerHL.setTowers(cue ? cue.towers : []);
+    setSpecLabel(cue ? cue.spec : '');
+    const grp = cue && cue.group ? cue.group : '';
     elExtra.querySelectorAll('.st-spec').forEach((el) => {
-      el.classList.toggle('lit', !!activeGrp && el.dataset.grp === activeGrp);
+      el.classList.toggle('lit', !!grp && el.dataset.grp === grp);
     });
   }
 
@@ -693,85 +566,91 @@ export function createTour({
     }
   }
 
-  function setCloudVeil(shot, progress) {
-    if (!shot || !shot.clouds) {
+  function setCloudVeil(ch, progress) {
+    if (!ch.clouds) {
       clouds.style.opacity = '0';
       return;
     }
-    const fade = 1 - EASE.outQuart(Math.min(1, progress / 0.58));
+    const fade = 1 - EASE.outQuart(Math.min(1, progress / 0.55));
     const scale = 1 + EASE.outQuart(Math.min(1, progress / 0.65)) * 0.45;
     clouds.style.opacity = fade.toFixed(3);
     clouds.style.transform = `scale(${scale.toFixed(3)})`;
   }
 
-  function applyShotAt(shot, t) {
-    const easeFn = EASE[shot.ease] || EASE.cinema;
-    const u = easeFn(t);
-    if (shot.three && courtyardView) {
-      _pos.lerpVectors(shot.three.posFrom, shot.three.posTo, u);
-      _look.lerpVectors(shot.three.lookFrom, shot.three.lookTo, u);
-      const fov = lerp(shot.three.fovFrom, shot.three.fovTo, u);
-      courtyardView.setCinematicPose(_pos, _look, fov);
-    } else if (shot.from && shot.to) {
-      applyMapPose({
-        center: [lerp(shot.from.center[0], shot.to.center[0], u), lerp(shot.from.center[1], shot.to.center[1], u)],
-        zoom: lerp(shot.from.zoom, shot.to.zoom, u),
-        pitch: lerp(shot.from.pitch, shot.to.pitch, u),
-        bearing: lerpBearing(shot.from.bearing, shot.to.bearing, u),
-      });
-    }
-    setCloudVeil(shot, t);
+  function applyMapChapterAt(ch, u) {
+    applyMapPose({
+      center: [lerp(ch.from.center[0], ch.to.center[0], u), lerp(ch.from.center[1], ch.to.center[1], u)],
+      zoom: lerp(ch.from.zoom, ch.to.zoom, u),
+      pitch: lerp(ch.from.pitch, ch.to.pitch, u),
+      bearing: lerpBearing(ch.from.bearing, ch.to.bearing, u),
+    });
   }
 
-  function enterShot(ch, sIdx, allowDip = true) {
-    shotIdx = Math.max(0, Math.min(ch.shots.length - 1, sIdx));
-    shotElapsed = 0;
-    const shot = ch.shots[shotIdx];
-
-    if (allowDip && shot.cut === 'dip') {
-      triggerDipCut();
-    }
-
-    // Per-shot mode override (e.g. Ch8 Shot 8A Dusk -> Shot 8B Night)
-    const wantMode = shot.mode || ch.mode;
-    if (wantMode) applyMode(wantMode);
-
-    // 3D Tower architectural highlight (ZERO text over models!)
-    if (towerHL) {
-      if (shot.highlightTowers && shot.highlightTowers.length) {
-        towerHL.setTowers(shot.highlightTowers);
-      } else {
-        towerHL.setTowers([]);
-      }
-    }
-
-    // Switch cleanly between Mapbox and Three.js Courtyard/Connect camera
-    if (shot.three && courtyardView) {
-      courtyardView.enterCinematic(shot.cut === 'hard');
-    } else if (courtyardView && courtyardView.active) {
-      courtyardView.exit(shot.cut === 'hard');
-    }
-
-    applyShotAt(shot, 0);
-    updateShotEditorial(shot);
+  function applyThreeAt(shot, u) {
+    if (!courtyardView) return;
+    _pos.lerpVectors(shot.posFrom, shot.posTo, u);
+    _look.lerpVectors(shot.lookFrom, shot.lookTo, u);
+    const fov = lerp(shot.fovFrom, shot.fovTo, u);
+    courtyardView.setCinematicPose(_pos, _look, fov);
+    lastThree = { pos: _pos.clone(), look: _look.clone(), fov };
   }
 
   function enterChapter(idx, instant = false) {
     chapterIdx = Math.max(0, Math.min(CHAPTERS.length - 1, idx));
     const ch = CHAPTERS[chapterIdx];
-    chapterElapsed = 0;
-    phase = 'play';
+    midSwitched = false;
+    cueIdx = -1;
+    blendFrom = null;
     fin.classList.remove('on');
 
     if (ch.mode) applyMode(ch.mode);
     highlights.setGroups(ch.highlights || []);
     renderCard(ch, chapterIdx);
     updateSegments(chapterIdx, 0);
+    if (towerHL) {
+      if (ch.towerCues) towerHL.setTowers([]);
+      else towerHL.clear();
+    }
 
     // Trigger chapter voiceover narration & film score chord evolution
     audio.playChapter(chapterIdx);
 
-    enterShot(ch, 0, !instant);
+    const wasThree = !!(courtyardView && courtyardView.active);
+
+    if (ch.three && courtyardView) {
+      clouds.style.opacity = '0';
+      if (wasThree && lastThree && !instant) {
+        // Three.js -> Three.js (Courtyard -> Connect): stay in the 3D view and glide to the new start pose
+        blendFrom = lastThree;
+        courtyardView.enterCinematic(true);
+        phase = 'trans';
+      } else {
+        // Mapbox -> Three.js: subtle silky crossfade into the Courtyard / Connect view
+        courtyardView.enterCinematic(false);
+        applyThreeAt(ch.three, 0);
+        phase = 'play';
+      }
+      elapsed = 0;
+      return;
+    }
+
+    if (wasThree) {
+      // Three.js -> Mapbox: subtle silky crossfade back to the aerial map
+      courtyardView.exit(false);
+      lastThree = null;
+    }
+
+    if (instant || wasThree || !ch.transDur) {
+      applyMapPose(ch.from);
+      phase = 'play';
+    } else {
+      // Mapbox -> Mapbox: smooth eased glide from the previous end pose into this chapter's start pose
+      transStartPose = getCurrentMapPose();
+      phase = 'trans';
+    }
+    elapsed = 0;
+    setCloudVeil(ch, 0);
+    applyTowerCues(ch, 0);
   }
 
   function showFinale() {
@@ -784,6 +663,11 @@ export function createTour({
     pausedBadge.classList.remove('on');
   }
 
+  function advance() {
+    if (chapterIdx + 1 < CHAPTERS.length) enterChapter(chapterIdx + 1, false);
+    else showFinale();
+  }
+
   function tick(now) {
     rafId = 0;
     if (!active) return;
@@ -792,22 +676,43 @@ export function createTour({
 
     if (!paused && phase !== 'finale') {
       const ch = CHAPTERS[chapterIdx];
-      const shot = ch.shots[shotIdx];
-      shotElapsed += dt;
-      chapterElapsed += dt;
+      elapsed += dt;
 
-      const st = Math.min(1, shotElapsed / shot.dur);
-      applyShotAt(shot, st);
-      updateSegments(chapterIdx, chapterElapsed / chapterTotalDur(ch));
-
-      if (st >= 1) {
-        if (shotIdx + 1 < ch.shots.length) {
-          enterShot(ch, shotIdx + 1, true);
-        } else if (chapterIdx + 1 < CHAPTERS.length) {
-          enterChapter(chapterIdx + 1, false);
+      if (phase === 'trans') {
+        if (ch.three && blendFrom) {
+          const td = 0.9;
+          const u = EASE.cinema(Math.min(1, elapsed / td));
+          _pos.lerpVectors(blendFrom.pos, ch.three.posFrom, u);
+          _look.lerpVectors(blendFrom.look, ch.three.lookFrom, u);
+          courtyardView.setCinematicPose(_pos, _look, lerp(blendFrom.fov, ch.three.fovFrom, u));
+          lastThree = { pos: _pos.clone(), look: _look.clone(), fov: lerp(blendFrom.fov, ch.three.fovFrom, u) };
+          if (elapsed >= td) { blendFrom = null; phase = 'play'; elapsed = 0; }
         } else {
-          showFinale();
+          const u = EASE.cinema(Math.min(1, elapsed / ch.transDur));
+          applyMapPose({
+            center: [lerp(transStartPose.center[0], ch.from.center[0], u), lerp(transStartPose.center[1], ch.from.center[1], u)],
+            zoom: lerp(transStartPose.zoom, ch.from.zoom, u),
+            pitch: lerp(transStartPose.pitch, ch.from.pitch, u),
+            bearing: lerpBearing(transStartPose.bearing, ch.from.bearing, u),
+          });
+          if (elapsed >= ch.transDur) { phase = 'play'; elapsed = 0; }
         }
+      } else {
+        const t = Math.min(1, elapsed / ch.dur);
+        const u = EASE.cinema(t);
+        if (ch.three) {
+          applyThreeAt(ch.three, u);
+        } else {
+          applyMapChapterAt(ch, u);
+          setCloudVeil(ch, t);
+          applyTowerCues(ch, t);
+          if (ch.midMode && !midSwitched && t >= (ch.midAt || 0.5)) {
+            midSwitched = true;
+            applyMode(ch.midMode);
+          }
+        }
+        updateSegments(chapterIdx, t);
+        if (t >= 1) advance();
       }
     }
 
@@ -843,11 +748,12 @@ export function createTour({
     paused = false;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     clearTimeout(cardTimer);
-    clearTimeout(cutTimer);
     audio.stop();
     if (courtyardView && courtyardView.active) courtyardView.exit(true);
     if (towerHL) towerHL.clear();
     highlights.clearAll();
+    lastThree = null;
+    blendFrom = null;
     cutVeil.classList.remove('on');
     clouds.style.opacity = '0';
     card.classList.remove('on', 'swap');
@@ -869,22 +775,23 @@ export function createTour({
     updatePlayButton();
   }
 
-  // Deterministic shot jump helper (for QA/verification & chapter navigation)
-  function jumpToShot(chIdx, sIdx = 0, progress = 0.5) {
+  // Deterministic chapter jump helper (kept for QA/verification & chapter navigation)
+  function jumpToShot(chIdx, _sIdx = 0, progress = 0.5) {
     if (!active) start(chIdx);
     else enterChapter(chIdx, true);
     const ch = CHAPTERS[chapterIdx];
-    enterShot(ch, sIdx, false);
-    const shot = ch.shots[shotIdx];
     const p = clamp01(progress);
-    shotElapsed = p * shot.dur;
-    let prev = 0;
-    for (let i = 0; i < shotIdx; i++) prev += ch.shots[i].dur;
-    chapterElapsed = prev + shotElapsed;
-    applyShotAt(shot, p);
-    updateSegments(chapterIdx, chapterElapsed / chapterTotalDur(ch));
+    phase = 'play';
+    elapsed = p * ch.dur;
+    if (ch.three) applyThreeAt(ch.three, EASE.cinema(p));
+    else {
+      applyMapChapterAt(ch, EASE.cinema(p));
+      setCloudVeil(ch, p);
+      cueIdx = -1;
+      applyTowerCues(ch, p);
+    }
+    updateSegments(chapterIdx, p);
   }
-
   // Dock & finale event bindings
   dock.addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -939,7 +846,7 @@ export function createTour({
     get active() { return active; },
     get playing() { return active && !paused && phase !== 'finale'; },
     get chapterIndex() { return chapterIdx; },
-    get shotIndex() { return shotIdx; },
+    get shotIndex() { return 0; },
     start,
     exit,
     pause: () => { if (active && !paused) togglePause(); },
