@@ -137,8 +137,8 @@ function hdrTexture(buffer) {
 
 const MODES = {
   day:   { elev: DAY_SUN.elev, az: DAY_SUN.az, sun: '#fff6e8', sunI: 3.2,  hemiI: 0.42, night: 0,    fog: '#d8d9d4', fogD: 0.00028, env: 0.85, exp: 1.04 },
-  dusk:  { elev: 8,            az: 292,        sun: '#ffcf9e', sunI: 1.65, hemiI: 0.36, night: 0.65, fog: '#8f8590', fogD: 0.00065, env: 0.45, exp: 1.02 },
-  night: { elev: -10,          az: 300,        sun: '#8fa8ff', sunI: 0.25, hemiI: 0.14, night: 1,    fog: '#141824', fogD: 0.0008,  env: 0.40, exp: 0.98 },
+  dusk:  { elev: 7,            az: 292,        sun: '#ffae66', sunI: 1.02, hemiI: 0.22, night: 0.72, fog: '#524c60', fogD: 0.00062, env: 0.28, exp: 0.92 },
+  night: { elev: -10,          az: 300,        sun: '#6b85d6', sunI: 0.16, hemiI: 0.10, night: 1.0,  fog: '#0f1422', fogD: 0.00080, env: 0.22, exp: 0.90 },
 };
 
 let mode = (params.get('light') || params.get('mode') || 'day').toLowerCase();
@@ -182,13 +182,16 @@ function setMapSkyEnv(name, sunDir) {
   applySky(envSky, { ...SKY_PRESETS[name], disc: Math.min(SKY_PRESETS[name].disc, 3) }, sunDir);
   glowCards.visible = name === 'night';
   if (!pmremMap) return;
+  const usingWalkCtx = (walk && walk.owns) || (courtyardView && courtyardView.active);
   if (name === 'day' && mapHdriEnv) {
-    scene.environment = mapModeEnv = mapHdriEnv;
+    mapModeEnv = mapHdriEnv;
+    if (!usingWalkCtx) scene.environment = mapModeEnv;
     return;
   }
   if (mapEnvRT) mapEnvRT.dispose();
   mapEnvRT = pmremMap.fromScene(envScene, 0, 1, 5000);
-  scene.environment = mapModeEnv = mapEnvRT.texture;
+  mapModeEnv = mapEnvRT.texture;
+  if (!usingWalkCtx) scene.environment = mapModeEnv;
 }
 
 const mapboxHost = createMapboxHost({
@@ -387,7 +390,7 @@ function applyMode(name) {
     if (M.real) {
       const R = M.real;
       R.glass.emissive.set('#ffd2a8');
-      R.glass.emissiveIntensity = n * n * 0.08;
+      R.glass.emissiveIntensity = n * n * 0.16;
       R.water_pool.emissive.set('#7fd4ff');
       R.water_pool.emissiveIntensity = 0.05 + n * 1.15;
       R.facade_white.emissiveIntensity = 0;
@@ -498,6 +501,8 @@ function initCourtyardView() {
     restoreMapEnvironment: () => {
       scene.fog = null;
       if (mapModeEnv) scene.environment = mapModeEnv;
+      if (mapboxHost.renderer) mapboxHost.renderer.toneMappingExposure = MODES[mode].exp;
+      mapboxHost.setLight(mode);
       mapboxHost.resize();
       markShadows();
     },
@@ -521,6 +526,9 @@ function setupTour({ deep, wantTour }) {
   const tourBtn = $('#btn-tour');
   tour = createTour({
     map: mapboxHost.map,
+    mapboxHost,
+    scene,
+    realApi,
     canvas: mapboxHost.canvas,
     applyMode,
     getMode: () => mode,

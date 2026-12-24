@@ -362,14 +362,35 @@ export function createMapboxHost({
     },
   };
 
+  let styleReadyOnce = false;
+  let lightRetryTimer = 0;
+
   function applyBasemapLight(light) {
     currentLight = light;
-    if (!map.isStyleLoaded()) return;
+    clearTimeout(lightRetryTimer);
+    if (!styleReadyOnce) return;
     try {
       map.setConfigProperty('basemap', 'lightPreset', light);
+      map.triggerRepaint();
     } catch {
-      // style may still be initializing
+      lightRetryTimer = setTimeout(() => {
+        try {
+          map.setConfigProperty('basemap', 'lightPreset', currentLight);
+          map.triggerRepaint();
+        } catch { /* style still busy */ }
+      }, 120);
     }
+  }
+
+  function setTourClutter(hidden) {
+    if (!styleReadyOnce) return;
+    try {
+      map.setConfigProperty('basemap', 'showPointOfInterestLabels', !hidden);
+      map.setConfigProperty('basemap', 'showTransitLabels', !hidden);
+      // Immediately re-assert lightPreset so Mapbox v3 never drops it during config rebuild
+      map.setConfigProperty('basemap', 'lightPreset', currentLight);
+      map.triggerRepaint();
+    } catch { /* ok */ }
   }
 
   function installLayers() {
@@ -423,6 +444,7 @@ export function createMapboxHost({
   const ready = new Promise((r) => { styleResolve = r; });
 
   map.on('style.load', () => {
+    styleReadyOnce = true;
     installLayers();
     styleResolve();
   });
@@ -581,6 +603,7 @@ export function createMapboxHost({
     MAP_VIEWS,
     setStyle,
     setLight: applyBasemapLight,
+    setTourClutter,
     goView,
     saveCamera,
     flyBack,
