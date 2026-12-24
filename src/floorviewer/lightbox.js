@@ -1,6 +1,7 @@
 // Type lightbox: the official 3D floor plan render of a flat type, full bleed, with pinch / wheel zoom and pan, swipe down
 // (or Esc, or the close button) to dismiss, a flip toggle (renders are mirrored to some flats' layout) and a type switcher.
 import { assetUrl } from '../net.js';
+import { SALES_WHATSAPP_NUMBER, unitLink, copyText } from './plancard.js';
 
 const MIN = 1, MAX = 6;
 let el = null, st = null;
@@ -25,7 +26,7 @@ function build() {
         <button type="button" class="fv-btn fv-lb-b fv-lb-x" data-a="close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
       </div>
     </div>
-    <div class="fv-lb-bot"><div class="fv-lb-seg" role="tablist" aria-label="Apartment type"></div><div class="fv-lb-hint"></div></div>`;
+    <div class="fv-lb-bot"><div class="fv-lb-acts"><button type="button" class="fv-lb-act fv-lb-share"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4l4 4M5 13v5a2 2 0 002 2h10a2 2 0 002-2v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Share Unit</span></button><a class="fv-lb-act fv-lb-wa" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 00-7.5 13.4L3.4 20.6l4.1-1.1A8.8 8.8 0 1012 3.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 8.2c.3-.1.6 0 .8.4l.7 1.5c.1.3.1.5-.1.7l-.5.6c.6 1.2 1.6 2.1 2.8 2.7l.6-.6c.2-.2.5-.2.7-.1l1.5.7c.4.2.5.5.4.8-.3.9-1.2 1.4-2.1 1.2-2.6-.5-4.9-2.7-5.6-5.3-.2-.9.2-1.9.8-2.6z" fill="currentColor"/></svg><span>Inquire on WhatsApp</span></a></div><div class="fv-lb-seg" role="tablist" aria-label="Apartment type"></div><div class="fv-lb-hint"></div></div>`;
   document.body.appendChild(root);
   return root;
 }
@@ -66,8 +67,23 @@ function revokeAll() {
   st.urls = [];
 }
 
+// Unit-level share link + WhatsApp inquiry for whatever the lightbox currently shows (a specific flat, or a type).
+function syncUnitActions() {
+  const { tm, type, flat, floor } = st;
+  const ty = tm.types[type];
+  const unit = flat ? String(floor * 100 + flat.no).padStart(4, '0') : null;
+  const link = unit ? unitLink({ tower: tm.name, floor, unit }) : unitLink({ tower: tm.name, floor, type });
+  const text = unit
+    ? "Hi, I'm interested in " + tm.name + ' ' + unit + ' (Floor ' + floor + ', Type ' + type + ' \u00b7 ' + ty.beds + " Bed) at The Seven. Here's the unit link: " + link
+    : "Hi, I'm interested in " + tm.name + ' \u2014 Floor ' + floor + ', Type ' + type + ' (' + ty.beds + " Bed) at The Seven. Here's the link: " + link;
+  st.link = link;
+  el.querySelector('.fv-lb-wa').href = 'https://wa.me/' + SALES_WHATSAPP_NUMBER + '?text=' + encodeURIComponent(text);
+  el.querySelector('.fv-lb-share span').textContent = unit ? 'Share Unit' : 'Share Type';
+}
+
 function show() {
   const { tm, type } = st;
+  syncUnitActions();
   const ty = tm.types[type];
   const im = el.querySelector('.fv-lb-img');
   const pan = el.querySelector('.fv-lb-pan');
@@ -109,7 +125,7 @@ function fit() {
   const im = el.querySelector('.fv-lb-img');
   const [W, H] = stageSize();
   const ar = (im.naturalWidth || 16) / (im.naturalHeight || 9);
-  const top = 84, bot = 96;
+  const top = 84, bot = 150;
   const aw = W - 24, ah = H - top - bot;
   let w = aw, h = w / ar;
   if (h > ah) { h = ah; w = h * ar; }
@@ -122,7 +138,7 @@ function fit() {
 function clamp() {
   const [W, H] = stageSize();
   const cw = st.w0 * st.s, ch = st.h0 * st.s;
-  const top = 84, bot = 96;
+  const top = 84, bot = 150;
   if (cw <= W) st.x = (W - cw) / 2; else st.x = Math.min(0, Math.max(W - cw, st.x));
   if (ch <= H - top - bot + 0.5) st.y = top + (H - top - bot - ch) / 2; else st.y = Math.min(top / 2, Math.max(H - ch - bot / 2, st.y));
 }
@@ -161,6 +177,17 @@ function wire() {
     else if (a === 'flip') { st.flip = !st.flip; el.querySelector('.fv-lb-img').classList.toggle('flip', st.flip); }
   }));
   el.querySelector('.fv-lb-bg').addEventListener('click', closeLightbox);
+  let shareTimer = 0;
+  const shareBtn = el.querySelector('.fv-lb-share');
+  shareBtn.addEventListener('click', async () => {
+    if (!st || !st.link) return;
+    const ok = await copyText(st.link);
+    const label = shareBtn.querySelector('span');
+    label.textContent = ok ? 'Link copied' : 'Copy failed';
+    shareBtn.classList.toggle('done', ok);
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => { label.textContent = st && !st.flat ? 'Share Type' : 'Share Unit'; shareBtn.classList.remove('done'); }, 1800);
+  });
   stage.addEventListener('click', (e) => { if (e.target === stage) closeLightbox(); });
   stage.addEventListener('wheel', (e) => {
     e.preventDefault();

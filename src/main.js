@@ -432,7 +432,7 @@ $('#btn-orbit').onclick = () => {
 // ---------------- Floor Viewer ----------------
 let pendingDeep = null;
 function applyDeepFloor(d) {
-  fvApi.pinFloor(d.id, d.floor, d.balcony).catch((err) => console.warn('deep link', err));
+  fvApi.pinFloor(d.id, d.floor, d.balcony, d.unit, d.type).catch((err) => console.warn('deep link', err));
 }
 
 function startFloorViewer() {
@@ -671,7 +671,7 @@ window.addEventListener('resize', () => {
 
   const deepTower = towerIdOf(params.get('tower'));
   const deepFloor = parseInt(params.get('floor') || '', 10);
-  const deep = deepTower ? { id: deepTower, floor: Number.isFinite(deepFloor) ? deepFloor : 6, balcony: params.get('balcony') === '1' } : null;
+  const deep = deepTower ? { id: deepTower, floor: Number.isFinite(deepFloor) ? deepFloor : 6, balcony: params.get('balcony') === '1', unit: params.get('unit'), type: params.get('type') } : null;
   const wantTour = params.get('tour') === '1';
 
   setLoad(1, 'Ready');

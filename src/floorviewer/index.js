@@ -208,6 +208,28 @@ export function initFloorViewer(host) {
     }));
     ui.then((card) => card.open(sel)).catch((err) => console.warn('plan card', err));
   }
+  const flatNo = (floor, no) => String(floor * 100 + no).padStart(4, '0');
+  /** Deep link (?unit=1201 or ?type=C): open the matching flat's (or type's) 3D plan on the pinned floor. Unknown values stay on the floor plan. */
+  async function openDeepUnit(id, n, unit, type) {
+    const tm = state.map && state.map.towers[id];
+    if (!tm || !Array.isArray(tm.flats) || n === tm.connect) return;
+    let sel = null;
+    if (unit != null && String(unit).trim() !== '') {
+      const u = String(unit).trim();
+      if (!/^\d{1,4}$/.test(u)) return;
+      const num = +u;
+      const fl = tm.flats.find((q) => flatNo(n, q.no) === u.padStart(4, '0'))
+        || (Math.floor(num / 100) === n || num < 100 ? tm.flats.find((q) => q.no === num % 100) : null);
+      if (!fl) return;
+      sel = { id, type: fl.type, flat: fl, floor: n };
+    } else if (type != null && String(type).trim() !== '') {
+      const t = Object.keys(tm.types).find((k) => k.toLowerCase() === String(type).trim().toLowerCase());
+      if (!t) return;
+      sel = { id, type: t, flat: null, floor: n };
+    }
+    if (!sel) return;
+    try { const m2 = await import('./lightbox.js'); m2.openLightbox(sel, state.map); } catch (err) { console.warn('lightbox', err); }
+  }
   function selFor(id, n) {
     const tw = state.towers[id]; const lv = tw.levels; const k = lv.findIndex((l) => l.n === n);
     return { id, name: tw.name, n, y0: lv[k].y - SLAB, y1: k + 1 < lv.length ? lv[k + 1].y - SLAB : lv[k].y - SLAB + tw.m.pitch };
@@ -267,14 +289,16 @@ export function initFloorViewer(host) {
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.pinned && !document.querySelector('.fv-lightbox.on')) { if (ui) ui.then((c) => c.close()); else unpin(); } });
 
   return {
-    /** Deep link: pin a floor by tower id, optionally jump straight to its balcony view. */
-    async pinFloor(id, n, balconyView = false) {
+    /** Deep link: pin a floor by tower id, optionally jump straight to its balcony view or open a unit / type 3D plan. */
+    async pinFloor(id, n, balconyView = false, unit = null, type = null) {
       if (!state.map) prep(await loadMap());
       if (!state.towers[id]) return false;
       const lv = state.towers[id].levels;
       const nn = Math.min(lv[lv.length - 1].n, Math.max(lv[0].n, n));
       pin(selFor(id, nn));
-      if (balconyView) { if (ui) await ui; viewFromFloor(selFor(id, nn)); }
+      if (ui) await ui.catch(() => {});
+      if (balconyView) viewFromFloor(selFor(id, nn));
+      else if (unit || type) await openDeepUnit(id, nn, unit, type);
       return true;
     },
     leaveBalcony,
