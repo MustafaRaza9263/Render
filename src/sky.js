@@ -54,7 +54,7 @@ export function createSky() {
 export const SKY_PRESETS = {
   day: { zenith: '#3f78c4', horizon: '#c9d8e6', ground: '#a9a59a', sun: '#fff2dc', glow: 1.0, disc: 12, clouds: 0.45, cloud: '#f4f4f2', stars: 0, k: 1.0, haze: 0.5 },
   dusk: { zenith: '#2c5579', horizon: '#e7a985', ground: '#4a3d3a', sun: '#ffb070', glow: 2.2, disc: 14, clouds: 0.5, cloud: '#b88a86', stars: 0, k: 0.85, haze: 0.8 },
-  night: { zenith: '#07142e', horizon: '#3b3442', ground: '#0d0d10', sun: '#9fb4ff', glow: 0.0, disc: 0.0, clouds: 0.3, cloud: '#232a3c', stars: 0.9, k: 0.55, haze: 0.7 },
+  night: { zenith: '#182c54', horizon: '#4a5070', ground: '#2a2630', sun: '#9ab8e8', glow: 0.35, disc: 0.0, clouds: 0.3, cloud: '#35405c', stars: 0.9, k: 0.92, haze: 0.7 },
 };
 export function applySky(mesh, p, sunDir) {
   const u = mesh.material.uniforms;

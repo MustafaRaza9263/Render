@@ -7,14 +7,13 @@ const BASE_AUDIO = `${import.meta.env.BASE_URL}audio/tour/`;
 
 // Warm, expansive architectural chord progression (Hz) — Dm9 -> Fmaj9 -> Bbmaj7 -> Csus2 -> Gm9 -> Dm9 -> Am7 -> Dmaj9
 const CHORDS = [
-  [146.83, 220.00, 261.63, 329.63, 440.00], // Ch1: Dm9 (mystical cloud descent)
-  [174.61, 220.00, 261.63, 329.63, 392.00], // Ch2: Fmaj9 (city connectivity pulse)
-  [116.54, 174.61, 220.00, 293.66, 349.23], // Ch3: Bbmaj7 (warm luxury lifestyle)
-  [130.81, 196.00, 293.66, 392.00, 440.00], // Ch4: Csus2 (monumental reveal)
-  [196.00, 233.08, 293.66, 349.23, 440.00], // Ch5: Gm9 (serene courtyard)
-  [146.83, 220.00, 261.63, 329.63, 523.25], // Ch6: Dm9 high (elevated skybridge)
-  [110.00, 164.81, 220.00, 261.63, 329.63], // Ch7: Am7 (tailored intimacy)
-  [146.83, 220.00, 293.66, 369.99, 440.00], // Ch8: Dmaj9 (golden-hour to nightfall resolution)
+  [146.83, 220.00, 261.63, 329.63, 440.00], // Ch1: Dm9 (cloud descent & close-up reveal)
+  [174.61, 220.00, 261.63, 329.63, 392.00], // Ch2: Fmaj9 (city connectivity & Lucky One Mall)
+  [130.81, 196.00, 293.66, 392.00, 440.00], // Ch3: Csus2 (seven iconic towers)
+  [196.00, 233.08, 293.66, 349.23, 440.00], // Ch4: Gm9 (serene courtyard)
+  [146.83, 220.00, 261.63, 329.63, 523.25], // Ch5: Dm9 high (elevated skybridge @ 20F)
+  [110.00, 164.81, 220.00, 261.63, 329.63], // Ch6: Am7 (tailored 2-6 bed residences)
+  [146.83, 220.00, 293.66, 369.99, 440.00], // Ch7: Dmaj9 (golden-hour to luminous nightfall)
 ];
 
 export function createTourAudio() {
@@ -373,5 +372,10 @@ export function createTourAudio() {
     resume,
     stop,
     getActiveIndex: () => activeIndex,
+    getVoiceTime: () => {
+      if (!activeVo) return { time: -1, active: false };
+      const playing = !activeVo.paused && !activeVo.ended && activeVo.currentTime > 0;
+      return { time: activeVo.currentTime || 0, active: playing || activeVo.ended };
+    },
   };
 }

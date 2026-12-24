@@ -138,7 +138,7 @@ function hdrTexture(buffer) {
 const MODES = {
   day:   { elev: DAY_SUN.elev, az: DAY_SUN.az, sun: '#fff6e8', sunI: 3.2,  hemiI: 0.42, night: 0,    fog: '#d8d9d4', fogD: 0.00028, env: 0.85, exp: 1.04 },
   dusk:  { elev: 7,            az: 292,        sun: '#ffae66', sunI: 1.02, hemiI: 0.22, night: 0.72, fog: '#524c60', fogD: 0.00062, env: 0.28, exp: 0.92 },
-  night: { elev: -10,          az: 300,        sun: '#6b85d6', sunI: 0.16, hemiI: 0.10, night: 1.0,  fog: '#0f1422', fogD: 0.00080, env: 0.22, exp: 0.90 },
+  night: { elev: 28,           az: 300,        sun: '#9ab8e8', sunI: 0.82, hemiI: 0.62, night: 1.0,  fog: '#141d32', fogD: 0.00055, env: 0.45, exp: 1.12 },
 };
 
 let mode = (params.get('light') || params.get('mode') || 'day').toLowerCase();
@@ -362,7 +362,8 @@ function applyMode(name) {
   sun.color.set(m.sun);
   sun.intensity = m.sunI;
   hemi.intensity = m.hemiI;
-  hemi.color.set(name === 'night' ? '#30406a' : name === 'dusk' ? '#dfe2e8' : '#cfe2ff');
+  hemi.color.set(name === 'night' ? '#7c9ed8' : name === 'dusk' ? '#dfe2e8' : '#cfe2ff');
+  hemi.groundColor.set(name === 'night' ? '#735e4a' : name === 'dusk' ? '#5e504a' : '#a89a83');
 
   setMapSkyEnv(name, sdir);
   scene.environmentIntensity = m.env;
@@ -379,23 +380,26 @@ function applyMode(name) {
   const n = m.night;
   if (M) {
     M.slab.emissiveIntensity = 0;
-    M.uplight.emissiveIntensity = n * 2.4;
-    M.soffitLed.emissiveIntensity = n * n * 1.6;
-    M.led.emissiveIntensity = n * n * 7;
-    M.floorStone.emissive.set('#ffcf96');
-    M.floorStone.emissiveIntensity = n * 0.9;
-    M.bridgeGlass.emissive.set('#ffd6a0');
-    M.bridgeGlass.emissiveIntensity = n * n * 0.3;
-    M.lampHead.emissiveIntensity = n * 14;
+    M.uplight.emissiveIntensity = n * 3.4;
+    M.soffitLed.emissiveIntensity = n * n * 2.6;
+    M.led.emissiveIntensity = n * n * 8.5;
+    M.floorStone.emissive.set('#ffd29c');
+    M.floorStone.emissiveIntensity = n * 1.15;
+    M.bridgeGlass.emissive.set('#ffd8a4');
+    M.bridgeGlass.emissiveIntensity = n * n * 0.72;
+    M.lampHead.emissiveIntensity = n * 15;
     if (M.real) {
       const R = M.real;
-      R.glass.emissive.set('#ffd2a8');
-      R.glass.emissiveIntensity = n * n * 0.16;
+      R.glass.emissive.set('#ffd29e');
+      R.glass.emissiveIntensity = n * n * 0.38;
       R.water_pool.emissive.set('#7fd4ff');
-      R.water_pool.emissiveIntensity = 0.05 + n * 1.15;
-      R.facade_white.emissiveIntensity = 0;
-      R.gold_logo.emissive.set('#e0b44a');
-      R.gold_logo.emissiveIntensity = n * 0.7;
+      R.water_pool.emissiveIntensity = 0.05 + n * 1.35;
+      R.facade_white.emissive.set('#343c52');
+      R.facade_white.emissiveIntensity = n * 0.22;
+      R.facade_grey_panel.emissive.set('#283044');
+      R.facade_grey_panel.emissiveIntensity = n * 0.16;
+      R.gold_logo.emissive.set('#f0c258');
+      R.gold_logo.emissiveIntensity = n * 1.35;
     }
   }
 
