@@ -324,12 +324,12 @@ function litWindows(mat) {
         // it reads as lit rooms behind glass rather than flat glowing panels
         float py = fract((vWinW.y - 0.6) / 4.5);
         float pod = (0.12 + 0.3 * r) * (0.45 + 0.75 * smoothstep(0.2, 0.95, py));
-        float on = mix(pod, step(0.55, r), tower) * (1.0 - step(0.5, an.y));
+        float on = mix(pod, step(0.42, r), tower) * (1.0 - step(0.5, an.y));
         if (uWinNear > 0.0) on *= smoothstep(uWinNear, uWinNear + 8.0, distance(cameraPosition, vWinW));
-        vec3 warm = mix(vec3(1.0, 0.64, 0.34), vec3(1.0, 0.83, 0.6), r2);
-        warm = mix(warm, vec3(0.78, 0.86, 1.0), step(0.94, r2));
+        vec3 warm = mix(vec3(1.0, 0.68, 0.36), vec3(1.0, 0.86, 0.64), r2);
+        warm = mix(warm, vec3(0.82, 0.89, 1.0), step(0.92, r2));
         float fy = fract((vWinW.y - 0.3) / 3.048);
-        totalEmissiveRadiance += warm * on * (0.5 + 1.3 * r2) * (0.7 + 0.5 * smoothstep(0.1, 0.9, fy)) * uNight * uNight;
+        totalEmissiveRadiance += warm * on * (0.85 + 1.65 * r2) * (0.75 + 0.5 * smoothstep(0.1, 0.9, fy)) * uNight * uNight;
       }`);
   });
 }
@@ -344,9 +344,10 @@ function uplightWash(mat) {
       {
         float vert = 1.0 - smoothstep(0.3, 0.6, abs(vUpN.y));
         float y = vUpW.y - 30.4;
-        float wash = step(0.0, y) * exp(-y / 11.0) * (0.75 + 0.25 * sin(vUpW.x * 0.9 + vUpW.z * 0.9));
-        // phase 2: night only (dusk counts as night 0.65: no wall glow at dusk), weaker and less orange
-        totalEmissiveRadiance += vec3(1.0, 0.88, 0.72) * wash * vert * smoothstep(0.8, 1.0, uNight) * 0.2;
+        float wash = step(0.0, y) * exp(-y / 16.0) * (0.78 + 0.22 * sin(vUpW.x * 0.9 + vUpW.z * 0.9));
+        float connectWash = exp(-abs(vUpW.y - 75.0) / 5.0) * 0.45;
+        float crownWash = smoothstep(118.0, 129.0, vUpW.y) * 0.55;
+        totalEmissiveRadiance += vec3(1.0, 0.87, 0.68) * (wash * 0.45 + connectWash + crownWash) * vert * smoothstep(0.75, 1.0, uNight);
       }`);
   });
 }

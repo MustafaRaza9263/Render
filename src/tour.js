@@ -46,6 +46,8 @@ const EASE = {
 // 8 Chapters · ONE unbroken, silky-smooth camera move per chapter (no mid-chapter cuts).
 // Each chapter has its own distinct angle & elevation for variety across the tour; between Mapbox
 // chapters the camera glides smoothly from the previous end pose into the next start pose.
+// 7 Chapters · ONE unbroken, silky-smooth camera move per chapter (no mid-chapter cuts).
+// Exact edge-tts WordBoundary timestamps synchronize 3D tower highlights & lower-third readouts to the narrator's voice.
 const CHAPTERS = [
   {
     eyebrow: 'THE SEVEN · KARACHI',
@@ -55,59 +57,48 @@ const CHAPTERS = [
     transDur: 0,
     mode: 'day',
     clouds: true,
+    phasedDescent: true,
     highlights: ['plot'],
     chips: ['Plot LA-4 · FB Area Block 21', '7 Towers · 35 Storeys'],
-    // One continuous dive from high above the clouds down onto Plot LA-4
+    // High above the clouds -> dive close to the 3D model, drop elevation low, and rotate gracefully around the towers
     from: { center: [67.0810, 24.9410], zoom: 11.80, pitch: 18, bearing: 118 },
-    to:   { center: SITE,               zoom: 15.80, pitch: 58, bearing: 156 },
+    to:   { center: [67.08655, 24.94535], zoom: 16.58, pitch: 65, bearing: 172 },
   },
   {
-    eyebrow: 'CITY CONNECTIVITY',
-    title: 'Four Express Arteries',
-    caption: 'Anchored directly at the Shahrah-e-Pakistan & Rashid Minhas interchange, with seamless access to Lyari Expressway and the M-9 Motorway.',
-    dur: 10.6,
+    eyebrow: 'CITY CONNECTIVITY & LANDMARKS',
+    title: 'Four Arteries & Lucky One Mall',
+    caption: 'Positioned directly at the interchange of Shahrah-e-Pakistan and Rashid Minhas Road, with instant access to Lyari Expressway and the M-9 Motorway — and Lucky One Mall glowing just two minutes away.',
+    dur: 13.0,
     transDur: 1.5,
     mode: 'dusk',
-    highlights: ['roads', 'plot'],
-    chips: ['M-9 Motorway', 'Shahrah-e-Pakistan', 'Rashid Minhas Rd', 'Lyari Expressway'],
-    // One sweeping high aerial pan showing all 4 glowing golden arteries converging on Plot LA-4
-    from: { center: [67.0880, 24.9420], zoom: 12.75, pitch: 42, bearing: 112 },
-    to:   { center: INTERCHANGE,        zoom: 13.55, pitch: 52, bearing: 152 },
-  },
-  {
-    eyebrow: 'NEIGHBORHOOD LANDMARK',
-    title: 'Steps From Lucky One Mall',
-    caption: 'Just two minutes down Rashid Minhas Road lies Karachi’s premier retail, cinema, and dining destination.',
-    dur: 11.4,
-    transDur: 1.5,
-    mode: 'dusk',
-    highlights: ['lucky', 'plot'],
-    chips: ['Lucky One Mall · 1.3 km', '2 Min · Rashid Minhas Rd'],
-    // One continuous glide from Lucky One Mall's glowing 3D volume along Rashid Minhas Rd toward Plot LA-4
-    from: { center: LUCKY_ONE_CENTER, zoom: 15.85, pitch: 60, bearing: 186 },
-    to:   { center: LUCKY_MID,        zoom: 15.25, pitch: 57, bearing: 168 },
+    highlights: ['roads', 'lucky', 'plot'],
+    chips: ['Shahrah-e-Pakistan', 'Rashid Minhas Rd', 'Lyari Expressway', 'M-9 Motorway', 'Lucky One Mall · 2 Min'],
+    // ONE unified aerial frame showing Plot LA-4, all 4 glowing golden arteries, AND glowing 3D Lucky One Mall together
+    from: { center: [67.0876, 24.9408], zoom: 13.15, pitch: 44, bearing: 134 },
+    to:   { center: [67.0874, 24.9396], zoom: 13.55, pitch: 48, bearing: 150 },
   },
   {
     eyebrow: 'PLOT LA-4 MASTERPLAN',
     title: 'Seven Iconic Towers',
-    caption: 'Elite, Oasis, Imperial, Alpha, Harmony, Cove, and Nexus — sculpted in harmony around a private urban sanctuary.',
-    dur: 12.4,
+    caption: 'Meet the seven iconic towers: Elite, Oasis, Imperial, Alpha, Harmony, Cove, and Nexus — sculpted in harmony around a private urban sanctuary.',
+    dur: 15.6,
     transDur: 1.6,
     mode: 'day',
     highlights: ['plot'],
     chips: ['Elite', 'Oasis', 'Imperial', 'Alpha', 'Harmony', 'Cove', 'Nexus'],
-    // SAME steady hero angle framing all seven towers — only a gentle ~10° drift + tiny zoom breath
-    from: { center: SITE, zoom: 16.15, pitch: 60, bearing: 176 },
-    to:   { center: SITE, zoom: 16.35, pitch: 61, bearing: 166 },
-    // 3D champagne-gold tower highlight steps across the towers (camera never changes angle for it)
+    // Close-up steady hero angle framing all seven towers — gentle 8° drift only
+    from: { center: [67.08655, 24.94542], zoom: 16.52, pitch: 56, bearing: 178 },
+    to:   { center: [67.08655, 24.94542], zoom: 16.68, pitch: 57, bearing: 170 },
+    // Exact edge-tts WordBoundary cue timestamps (seconds from voiceover start)
     towerCues: [
-      { at: 0.04, towers: ['T1'], spec: 'ELITE' },
-      { at: 0.18, towers: ['T2'], spec: 'OASIS' },
-      { at: 0.32, towers: ['T3'], spec: 'IMPERIAL' },
-      { at: 0.46, towers: ['T4'], spec: 'ALPHA' },
-      { at: 0.60, towers: ['T5'], spec: 'HARMONY' },
-      { at: 0.74, towers: ['T6'], spec: 'COVE' },
-      { at: 0.88, towers: ['T7'], spec: 'NEXUS' },
+      { atSec: 1.95,  towers: ['T1'], spec: 'ELITE',    chip: 'Elite' },
+      { atSec: 3.27,  towers: ['T2'], spec: 'OASIS',    chip: 'Oasis' },
+      { atSec: 4.90,  towers: ['T3'], spec: 'IMPERIAL', chip: 'Imperial' },
+      { atSec: 6.51,  towers: ['T4'], spec: 'ALPHA',    chip: 'Alpha' },
+      { atSec: 7.91,  towers: ['T5'], spec: 'HARMONY',  chip: 'Harmony' },
+      { atSec: 9.39,  towers: ['T6'], spec: 'COVE',     chip: 'Cove' },
+      { atSec: 10.12, towers: ['T7'], spec: 'NEXUS',    chip: 'Nexus' },
+      { atSec: 11.45, towers: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'], spec: 'THE SEVEN · PRIVATE URBAN SANCTUARY', chip: '' },
     ],
   },
   {
@@ -152,39 +143,44 @@ const CHAPTERS = [
   {
     eyebrow: 'TAILORED RESIDENCES',
     title: '2 to 6 Bed Luxury Apartments',
-    caption: 'From refined 2-bedroom residences to expansive 6-bedroom sky suites, every floor plan is crafted for natural light and openness.',
-    dur: 12.4,
+    caption: 'Discover tailored luxury residences across twenty-nine floors: spacious two-bedroom homes in Imperial and Alpha, refined three-bedroom residences in Harmony, Cove, and Nexus, expansive four-bedroom suites in Elite and Oasis, grand five-bedroom residences in Oasis, and signature six-bedroom penthouses in Nexus.',
+    dur: 20.8,
     transDur: 1.4,
     mode: 'day',
     highlights: ['plot'],
     specs: [
-      { beds: '2 Bed',     towers: 'Imperial & Alpha',        group: 'A' },
-      { beds: '3 & 6 Bed', towers: 'Harmony, Cove & Nexus',   group: 'B' },
-      { beds: '4 & 5 Bed', towers: 'Elite & Oasis',           group: 'C' },
+      { beds: '2 Bed', towers: 'Imperial & Alpha',        group: '2B' },
+      { beds: '3 Bed', towers: 'Harmony, Cove & Nexus',   group: '3B' },
+      { beds: '4 Bed', towers: 'Elite & Oasis',           group: '4B' },
+      { beds: '5 Bed', towers: 'Oasis',                   group: '5B' },
+      { beds: '6 Bed', towers: 'Nexus Penthouses',        group: '6B' },
     ],
-    // SAME steady, flattering architectural angle showing all towers — subtle ~9° drift only
-    from: { center: SITE, zoom: 16.30, pitch: 62, bearing: 150 },
-    to:   { center: SITE, zoom: 16.48, pitch: 62, bearing: 141 },
+    // Close-up steady architectural hero angle framing all seven towers — subtle 8° drift only
+    from: { center: [67.08648, 24.94545], zoom: 16.55, pitch: 56, bearing: 158 },
+    to:   { center: [67.08648, 24.94545], zoom: 16.70, pitch: 57, bearing: 150 },
+    // Exact edge-tts WordBoundary cue timestamps (seconds from voiceover start)
     towerCues: [
-      { at: 0.06, towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',       group: 'A' },
-      { at: 0.37, towers: ['T5', 'T6', 'T7'], spec: '3 & 6 BED RESIDENCES · HARMONY, COVE & NEXUS', group: 'B' },
-      { at: 0.68, towers: ['T1', 'T2'],       spec: '4 & 5 BED RESIDENCES · ELITE & OASIS',      group: 'C' },
+      { atSec: 4.18,  towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',         group: '2B' },
+      { atSec: 7.11,  towers: ['T5', 'T6', 'T7'], spec: '3 BED RESIDENCES · HARMONY, COVE & NEXUS',    group: '3B' },
+      { atSec: 11.25, towers: ['T1', 'T2'],       spec: '4 BED SUITES · ELITE & OASIS',                group: '4B' },
+      { atSec: 14.01, towers: ['T2'],             spec: '5 BED RESIDENCES · OASIS',                    group: '5B' },
+      { atSec: 16.91, towers: ['T7'],             spec: '6 BED PENTHOUSES · NEXUS',                    group: '6B' },
     ],
   },
   {
     eyebrow: 'KARACHI’S NEW ICON',
     title: 'Golden Hour to Nightfall',
     caption: 'As twilight settles over Karachi, The Seven illuminates the skyline — ready for you to explore.',
-    dur: 11.2,
+    dur: 11.4,
     transDur: 1.5,
     mode: 'dusk',
     midMode: 'night',
-    midAt: 0.48,
+    midAt: 0.42,
     highlights: ['plot'],
     chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
-    // One majestic continuous pull-back, Dusk → Nightfall with warm glowing apartment windows
-    from: { center: SITE, zoom: 16.40, pitch: 64, bearing: 160 },
-    to:   { center: SITE, zoom: 14.90, pitch: 50, bearing: 124 },
+    // Majestic continuous pull-back, Dusk -> Luminous Nightfall with warm illuminated facades & windows
+    from: { center: SITE, zoom: 16.85, pitch: 63, bearing: 164 },
+    to:   { center: SITE, zoom: 15.65, pitch: 54, bearing: 134 },
   },
 ];
 const CSS = `
@@ -255,11 +251,12 @@ body.tour-on .st-scrim{opacity:1}
 /* Compact micro-chips & residential spec pills (~30% sleeker) */
 .st-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
 .st-chip{padding:3.5px 9px;border-radius:999px;background:rgba(12,11,9,.64);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+.st-chip.lit{background:rgba(240,192,84,.28);border-color:rgba(248,214,128,.95);color:#fff7e0;transform:translateY(-1px)}
   border:1px solid rgba(216,181,108,.36);color:#f3dfb0;font:500 9.5px/1 inherit;letter-spacing:.06em}
 .st-specs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .st-spec{padding:4.5px 9px;border-radius:7px;background:rgba(12,11,9,.68);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   border:1px solid rgba(216,181,108,.28);display:flex;flex-direction:column;gap:2px;transition:border-color .3s,background .3s,transform .3s}
-.st-spec.lit{background:rgba(216,181,108,.2);border-color:rgba(246,216,138,.82);transform:translateY(-1px)}
+.st-spec.lit{background:rgba(28,21,10,.88);border-color:#f5cd70;color:#fff8e4;box-shadow:0 8px 22px rgba(0,0,0,.52);transform:translateY(-1px)}
 .st-spec b{font:600 10px/1 inherit;letter-spacing:.09em;color:#f5d88e;text-transform:uppercase}
 .st-spec span{font:400 9.5px/1.15 inherit;color:rgba(247,241,230,.88)}
 
@@ -510,7 +507,7 @@ export function createTour({
       if (ch.specs) {
         elExtra.innerHTML = `<div class="st-specs">${ch.specs.map((s) => `<div class="st-spec" data-grp="${s.group || ''}"><b>${s.beds}</b><span>${s.towers}</span></div>`).join('')}</div>`;
       } else if (ch.chips && ch.chips.length) {
-        elExtra.innerHTML = `<div class="st-chips">${ch.chips.map((c) => `<span class="st-chip">${c}</span>`).join('')}</div>`;
+        elExtra.innerHTML = `<div class="st-chips">${ch.chips.map((c) => `<span class="st-chip" data-chip="${c}">${c}</span>`).join('')}</div>`;
       } else {
         elExtra.innerHTML = '';
       }
@@ -521,8 +518,12 @@ export function createTour({
         const cue = cueIdx >= 0 ? ch.towerCues[cueIdx] : null;
         setSpecLabel(cue ? cue.spec : '');
         const grp = cue && cue.group ? cue.group : '';
+        const chipName = cue && cue.chip ? cue.chip : '';
         elExtra.querySelectorAll('.st-spec').forEach((el) => {
           el.classList.toggle('lit', !!grp && el.dataset.grp === grp);
+        });
+        elExtra.querySelectorAll('.st-chip').forEach((el) => {
+          el.classList.toggle('lit', !!chipName && el.dataset.chip === chipName);
         });
       }
       card.classList.remove('swap');
@@ -539,21 +540,28 @@ export function createTour({
     }
   }
 
-  // Lower-third editorial readout + 3D champagne-gold tower highlight, stepped by chapter progress.
-  // The camera keeps the SAME steady angle throughout — only the light moves across the towers.
-  function applyTowerCues(ch, t) {
+  // Audio-synchronized lower-third readout + 3D golden tower highlight.
+  // Driven directly by voiceover audio.currentTime (exact edge-tts WordBoundary timestamps),
+  // falling back to elapsed chapter time when muted or jumping deterministically.
+  function applyTowerCues(ch, elapsedSec, instant = false) {
     const cues = ch.towerCues;
     if (!cues) return;
+    const vt = audio.getVoiceTime ? audio.getVoiceTime() : { time: -1, active: false };
+    const sec = (!instant && vt.active) ? vt.time : Math.max(0, elapsedSec - 0.35);
     let idx = -1;
-    for (let i = 0; i < cues.length; i++) if (t >= cues[i].at) idx = i;
-    if (idx === cueIdx) return;
+    for (let i = 0; i < cues.length; i++) if (sec >= cues[i].atSec) idx = i;
+    if (idx === cueIdx && !instant) return;
     cueIdx = idx;
     const cue = idx >= 0 ? cues[idx] : null;
-    if (towerHL) towerHL.setTowers(cue ? cue.towers : []);
+    if (towerHL) towerHL.setTowers(cue ? cue.towers : [], instant);
     setSpecLabel(cue ? cue.spec : '');
     const grp = cue && cue.group ? cue.group : '';
+    const chipName = cue && cue.chip ? cue.chip : '';
     elExtra.querySelectorAll('.st-spec').forEach((el) => {
       el.classList.toggle('lit', !!grp && el.dataset.grp === grp);
+    });
+    elExtra.querySelectorAll('.st-chip').forEach((el) => {
+      el.classList.toggle('lit', !!chipName && el.dataset.chip === chipName);
     });
   }
 
@@ -577,7 +585,21 @@ export function createTour({
     clouds.style.transform = `scale(${scale.toFixed(3)})`;
   }
 
-  function applyMapChapterAt(ch, u) {
+  function applyMapChapterAt(ch, t) {
+    if (ch.phasedDescent) {
+      // Scene 1: fast cloud dive close to the model, drop elevation low, then smoothly rotate around the towers
+      const uz = EASE.outQuart(Math.min(1, t / 0.68));
+      const up = EASE.cinema(Math.max(0, Math.min(1, (t - 0.10) / 0.72)));
+      const ub = EASE.cinema(t);
+      applyMapPose({
+        center: [lerp(ch.from.center[0], ch.to.center[0], uz), lerp(ch.from.center[1], ch.to.center[1], uz)],
+        zoom: lerp(ch.from.zoom, ch.to.zoom, uz),
+        pitch: lerp(ch.from.pitch, ch.to.pitch, up),
+        bearing: lerpBearing(ch.from.bearing, ch.to.bearing, ub),
+      });
+      return;
+    }
+    const u = EASE.cinema(t);
     applyMapPose({
       center: [lerp(ch.from.center[0], ch.to.center[0], u), lerp(ch.from.center[1], ch.to.center[1], u)],
       zoom: lerp(ch.from.zoom, ch.to.zoom, u),
@@ -703,9 +725,9 @@ export function createTour({
         if (ch.three) {
           applyThreeAt(ch.three, u);
         } else {
-          applyMapChapterAt(ch, u);
+          applyMapChapterAt(ch, t);
           setCloudVeil(ch, t);
-          applyTowerCues(ch, t);
+          applyTowerCues(ch, elapsed, false);
           if (ch.midMode && !midSwitched && t >= (ch.midAt || 0.5)) {
             midSwitched = true;
             applyMode(ch.midMode);
@@ -785,10 +807,14 @@ export function createTour({
     elapsed = p * ch.dur;
     if (ch.three) applyThreeAt(ch.three, EASE.cinema(p));
     else {
-      applyMapChapterAt(ch, EASE.cinema(p));
+      applyMapChapterAt(ch, p);
       setCloudVeil(ch, p);
+      if (ch.midMode && p >= (ch.midAt || 0.5)) {
+        midSwitched = true;
+        applyMode(ch.midMode);
+      }
       cueIdx = -1;
-      applyTowerCues(ch, p);
+      applyTowerCues(ch, elapsed, true);
     }
     updateSegments(chapterIdx, p);
   }
