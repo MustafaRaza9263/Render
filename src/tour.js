@@ -184,7 +184,7 @@ const CHAPTERS = [
     chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
     // Majestic continuous pull-back, Dusk -> Luminous Nightfall with warm illuminated facades & windows
     from: { center: FRONT_LOGO, zoom: 18.90, pitch: 80, bearing: 134 },
-    to:   { center: [67.0862, 24.9436], zoom: 15.15, pitch: 64, bearing: 174 },
+    to:   { center: [67.0860, 24.9437], zoom: 16.55, pitch: 66, bearing: 174 },
   },
 ];
 const CSS = `
