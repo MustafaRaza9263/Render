@@ -479,6 +479,7 @@ function setupTour({ deep, wantTour }) {
     onEnd: () => {
       if (tourBtn) tourBtn.classList.remove('on');
     },
+    onWalk: () => enterWalk(),
   });
   window.__tour = tour;
   if (tourBtn) {
