@@ -1,3 +1,4 @@
+let plantingP0 = Promise.resolve();
 import * as THREE from 'three';
 import { createSky, applySky, SKY_PRESETS } from './sky.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
@@ -9,6 +10,7 @@ import { stripTowerGlb } from './interior/gstrip.js';
 import './sheet.js';
 import { createCourtyardView } from './courtyardView.js';
 import { createMapboxHost, MAP_VIEWS } from './mapboxHost.js';
+import { createOpeningStill, showDetailPill, hideDetailPill } from './progress.js';
 
 const params = new URLSearchParams(location.search);
 const SHOT = params.has('shot');
@@ -294,6 +296,81 @@ if (!IS_MOBILE) {
   fetchArrayBuffer('models/seven/bridges.glb', { priority: 1 });
 }
 
+// Adaptive resolution while moving: drop the shared canvas backing store while the user drags / zooms / rotates
+// (and while the guided tour or auto-orbit moves the camera), restore full sharpness ~200 ms after motion ends.
+(() => {
+  const map = mapboxHost.map;
+  const lowFactor = IS_MOBILE ? 0.65 : 0.75;
+  const minDpr = IS_MOBILE ? 0.75 : 0.75;
+  const base = mapboxHost.getBasePixelRatio();
+  const lowScale = Math.min(1, Math.max(lowFactor, minDpr / Math.max(0.1, base)));
+  if (lowScale >= 0.999) return;
+  let low = false;
+  let pointers = 0;
+  let restoreTimer = 0;
+  let lastCam = '';
+  let lastChange = 0;
+  const camKey = () => {
+    const c = map.getCenter();
+    return c.lng.toFixed(6) + ',' + c.lat.toFixed(6) + ',' + map.getZoom().toFixed(3) + ',' + map.getBearing().toFixed(2) + ',' + map.getPitch().toFixed(2);
+  };
+  const drop = () => {
+    if (low) return;
+    low = true;
+    mapboxHost.setResolutionScale(lowScale);
+  };
+  const tryRestore = () => {
+    restoreTimer = 0;
+    if (!low) return;
+    // stay soft while a finger/mouse is down, while the map is still moving (inertia), or until the camera has been still for 200 ms
+    if (pointers > 0 || map.isMoving()) {
+      restoreTimer = setTimeout(tryRestore, 200);
+      return;
+    }
+    const idleFor = performance.now() - lastChange;
+    if (idleFor < 200) {
+      restoreTimer = setTimeout(tryRestore, Math.max(16, 200 - idleFor));
+      return;
+    }
+    low = false;
+    mapboxHost.setResolutionScale(1);
+  };
+  const restoreSoon = () => {
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(tryRestore, 200);
+  };
+  const noteMotion = () => {
+    lastChange = performance.now();
+    drop();
+    restoreSoon();
+  };
+  map.on('movestart', noteMotion);
+  map.on('move', noteMotion);
+  map.on('moveend', restoreSoon);
+  const canvas = map.getCanvas();
+  // Track the gesture with touch/mouse events. Mapbox fires pointercancel once it claims a drag,
+  // so pointer events alone would think the finger lifted mid-pan and restore sharpness too early.
+  canvas.addEventListener('touchstart', (e) => { pointers = e.touches.length; drop(); }, { passive: true });
+  const touchRelease = (e) => { pointers = e.touches.length; if (pointers === 0) restoreSoon(); };
+  window.addEventListener('touchend', touchRelease, { passive: true });
+  window.addEventListener('touchcancel', touchRelease, { passive: true });
+  canvas.addEventListener('mousedown', () => { pointers = Math.max(pointers, 1); drop(); });
+  window.addEventListener('mouseup', () => { pointers = 0; restoreSoon(); });
+  canvas.addEventListener('wheel', noteMotion, { passive: true });
+  // Guided tour flights and auto-orbit change the camera without a user gesture.
+  const check = () => {
+    const key = camKey();
+    if (lastCam && key !== lastCam) noteMotion();
+    lastCam = key;
+    requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+  window.__adaptive = { lowScale, base };
+})();
+
+// Picture-first opening: the inline still from index.html stays over the canvas (camera locked) until full detail is in.
+const openingStill = createOpeningStill({ map: mapboxHost.map });
+
 // ---------------- labels ----------------
 const labels = [];
 function addLabel(name, x, y, z, side) {
@@ -346,8 +423,11 @@ async function build() {
     onShadow: () => scheduleShadows(),
     mobile: IS_MOBILE,
     lod0Allowed: !IS_MOBILE,
+    requestRender: () => mapboxHost.triggerRepaint(),
   });
+  showDetailPill();
   const plantingP = buildCompoundPlanting(scene, M, vegPromise, { mobile: IS_MOBILE });
+  plantingP0 = plantingP;
   await realApi.firstPaint;
   if (!IS_MOBILE) {
     setLoad(0.88, 'Landscaping');
@@ -988,4 +1068,47 @@ window.addEventListener('resize', () => {
   }
   markShadows();
   document.body.dataset.ready = '1';
+  finishFirstImpression();
 })();
+
+/** Hide the loading pill and fade the opening still once podium + all seven lod1 towers are attached (and planted). */
+async function finishFirstImpression() {
+  try {
+    if (realApi) await realApi.detailReady;
+    if (IS_MOBILE) { try { await plantingP0; } catch { /* ok */ } }
+    // desktop aerial ends on lod0 when it streams in; give it a short window so the still fades onto the final look
+    if (!IS_MOBILE && realApi) {
+      const t0 = performance.now();
+      while (performance.now() - t0 < 6000) {
+        let n = 0;
+        scene.traverse((o) => { if (o.isLOD && o.levels.length > 1) n++; });
+        if (n >= 7) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+  } catch { /* never block */ }
+  hideDetailPill();
+  // let the tower-by-tower dissolve finish before the still fades
+  await new Promise((r) => setTimeout(r, 250));
+  openingStill.finish(1000);
+  if (IS_MOBILE) schedule3dObjects();
+}
+
+
+
+/** Phones: open flat, then turn Mapbox Standard 3D buildings/landmarks on once detail is in and the map is idle. */
+function schedule3dObjects() {
+  const map = mapboxHost.map;
+  let done = false;
+  const enable = () => {
+    if (done) return;
+    done = true;
+    const run = () => { mapboxHost.enable3dObjects(); window.__3dOnAt = performance.now(); };
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 1500 });
+    else setTimeout(run, 300);
+  };
+  const afterIdle = () => setTimeout(enable, 1200);
+  if (map.loaded()) map.once('idle', afterIdle);
+  else map.once('idle', afterIdle);
+  setTimeout(enable, 9000);
+}
