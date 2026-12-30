@@ -693,28 +693,6 @@ export function createMapboxHost({
     return [(p.x + 1) / 2 * r.width + r.left, (1 - p.y) / 2 * r.height + r.top];
   }
 
-
-  let resScale = 1;
-  function setResolutionScale(scale) {
-    const next = Math.max(0.3, Math.min(1, scale));
-    if (Math.abs(next - resScale) < 0.01) return;
-    resScale = next;
-    const dpr = effectiveDpr * resScale;
-    const w = map.getContainer().clientWidth;
-    const h = map.getContainer().clientHeight;
-    const cw = Math.max(1, Math.round(dpr * Math.ceil(w)));
-    const ch = Math.max(1, Math.round(dpr * Math.ceil(h)));
-    const canvas = map.getCanvas();
-    if (canvas.width !== cw || canvas.height !== ch) {
-      canvas.width = cw;
-      canvas.height = ch;
-    }
-    // keep the canvas CSS size stable (some browsers briefly clear on resize)
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
-    map.triggerRepaint();
-  }
-
   return {
     map,
     ready,
@@ -737,17 +715,6 @@ export function createMapboxHost({
     getRay,
     projectWebPoint,
     triggerRepaint: () => map.triggerRepaint(),
-    enable3dObjects: () => {
-      if (!styleReadyOnce) return false;
-      try {
-        map.setConfigProperty('basemap', 'show3dObjects', true);
-        map.triggerRepaint();
-        return true;
-      } catch { return false; }
-    },
-    /** Adaptive resolution while moving: scales the shared canvas backing store without touching CSS size. */
-    setResolutionScale,
-    getBasePixelRatio: () => effectiveDpr,
     resize: () => map.resize(),
   };
 }
