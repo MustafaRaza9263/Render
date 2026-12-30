@@ -18,6 +18,10 @@
   <meta name="twitter:title" content="The Seven — Seven Towers · Interactive 3D" />
   <meta name="twitter:description" content="Seven towers. One landmark. Explore The Seven in interactive 3D." />
   <meta name="twitter:image" content="https://render.famwebdeveloper03.workers.dev/og-seven.jpg" />
+  <!-- Start talking to Mapbox and fetching the map style while the JS bundles are still downloading -->
+  <link rel="preconnect" href="https://api.mapbox.com" crossorigin />
+  <link rel="dns-prefetch" href="https://events.mapbox.com" />
+  <link rel="preload" as="fetch" crossorigin="anonymous" fetchpriority="high" href="https://api.mapbox.com/styles/v1/mapbox/standard?sdk=js-3.37.1&access_token=%VITE_MAPBOX_TOKEN%" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
