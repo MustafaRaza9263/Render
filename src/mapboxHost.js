@@ -693,6 +693,7 @@ export function createMapboxHost({
     return [(p.x + 1) / 2 * r.width + r.left, (1 - p.y) / 2 * r.height + r.top];
   }
 
+
   return {
     map,
     ready,
@@ -715,6 +716,15 @@ export function createMapboxHost({
     getRay,
     projectWebPoint,
     triggerRepaint: () => map.triggerRepaint(),
+    enable3dObjects: () => {
+      if (!styleReadyOnce) return false;
+      try {
+        map.setConfigProperty('basemap', 'show3dObjects', true);
+        map.setConfigProperty('basemap', 'lightPreset', currentLight);
+        map.triggerRepaint();
+        return true;
+      } catch { return false; }
+    },
     resize: () => map.resize(),
   };
 }
