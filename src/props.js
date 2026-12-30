@@ -10,24 +10,26 @@ import { rng } from './batch.js';
 // which already sits in the web frame. tools/vegetation/clean_vegetation.mjs keeps
 // it out of the tower interiors and clamps planter sizes (rules in its FORMAT.md).
 
-function palmGeo() {
-  const g = new THREE.CylinderGeometry(0.08, 0.14, 1, 6);
+function palmGeo(mobile = false) {
+  const segs = mobile ? 4 : 5;
+  const fronds = mobile ? 4 : 6;
+  const g = new THREE.CylinderGeometry(0.08, 0.14, 1, segs, 1, true);
   g.translate(0, 0.5, 0);
-  const fr = new THREE.ConeGeometry(0.55, 0.18, 6);
+  const fr = new THREE.ConeGeometry(0.55, 0.18, segs, 1, true);
   fr.rotateX(Math.PI / 2.4);
   fr.translate(0, 0.95, 0.2);
   const parts = [g];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < fronds; i++) {
     const f = fr.clone();
-    f.rotateY(i / 6 * Math.PI * 2);
+    f.rotateY(i / fronds * Math.PI * 2);
     parts.push(f);
   }
   return merge(parts);
 }
 
-/** Unit icosphere (detail 1) with jittered radii: a rounded foliage lump instead of 20 flat facets. */
+/** Low-poly unit icosphere (detail 0 = 20 tris) with jittered radii for organic foliage clumps. */
 function lump(seed, amt) {
-  let g = new THREE.IcosahedronGeometry(1, 1);
+  let g = new THREE.IcosahedronGeometry(1, 0);
   g.deleteAttribute('uv'); g.deleteAttribute('normal');
   g = mergeVertices(g);
   const r = rng(seed), p = g.attributes.position;
@@ -38,13 +40,12 @@ function lump(seed, amt) {
   return g;
 }
 
-/** Shrub: three overlapping lumps standing on y = 0, unit height, radius 0.5 (scaled per instance by r, h, r). */
-function shrubGeo() {
-  const parts = [
-    [0, 0.42, 0, 0.42, 0.42],
-    [0.16, 0.3, 0.1, 0.3, 0.3],
-    [-0.14, 0.34, -0.12, 0.32, 0.34],
-  ].map(([x, y, z, rr, ry], i) => {
+/** Shrub: 1 lump (20 tris) on phones, 2 overlapping lumps (40 tris) on desktop — down from 240 tris. */
+function shrubGeo(mobile = false) {
+  const specs = mobile
+    ? [[0, 0.42, 0, 0.46, 0.44]]
+    : [[0, 0.42, 0, 0.43, 0.42], [0.15, 0.31, 0.09, 0.31, 0.32]];
+  const parts = specs.map(([x, y, z, rr, ry], i) => {
     const g = lump(11 + i, 0.16);
     g.scale(rr, ry, rr);
     g.translate(x, y, z);
@@ -55,7 +56,7 @@ function shrubGeo() {
   return g;
 }
 
-/** Ground cover: a low rounded mound, unit footprint. */
+/** Ground cover: a low rounded mound (20 tris), unit footprint. */
 function groundGeo() {
   const g = lump(7, 0.12);
   g.scale(0.5, 0.1, 0.5);
@@ -118,24 +119,42 @@ function chunks(items) {
   return [...map.values()];
 }
 
+/** Deterministic subsample so phones stay <= targetCount instances while keeping visual coverage. */
+function thin(items, maxCount, scaleBoost = 1) {
+  if (items.length <= maxCount) return items;
+  const step = items.length / maxCount;
+  const out = [];
+  for (let i = 0; i < maxCount; i++) {
+    const it = items[Math.floor(i * step)];
+    out.push(scaleBoost === 1 ? it : { ...it, sx: it.sx * scaleBoost, sz: it.sz * scaleBoost });
+  }
+  return out;
+}
+
 /** Compound planting from vegetation_instances.json. Not part of the city toggle. */
-export async function buildCompoundPlanting(scene, M, vegetation) {
+export async function buildCompoundPlanting(scene, M, vegetation, { mobile = false } = {}) {
   const all = await (vegetation || fetchJson('models/seven/vegetation_instances.json', { priority: 0 }));
   const g = new THREE.Group();
   g.name = 'CompoundPlanting';
-  // cutify: the tower interior cut boxes (Walk mode) discard planting inside them like the rest of the exterior
-  const palmMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#6e8f45', roughness: 0.8 }));
-  const shrubMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 }));
-  const groundMat = cutify(new THREE.MeshStandardMaterial({ name: 'veg_ground', color: '#5a7548', roughness: 0.95 }));
-  const palms = [], shrubs = [], ground = [];
+  // cutify only needed for desktop Walk mode interior cut boxes
+  const wrap = (mat) => mobile ? mat : cutify(mat);
+  const palmMat = wrap(new THREE.MeshStandardMaterial({ name: 'veg_palm', color: '#6e8f45', roughness: 0.8 }));
+  const shrubMat = wrap(new THREE.MeshStandardMaterial({ name: 'veg_shrub', color: '#ffffff', roughness: 0.9 }));
+  const groundMat = wrap(new THREE.MeshStandardMaterial({ name: 'veg_ground', color: '#5a7548', roughness: 0.95 }));
+  let palms = [], shrubs = [], ground = [];
   for (const v of all) {
     const yaw = (v.x * 12.3 + v.z) % 6.28;
     if (v.kind === 'tree') palms.push({ x: v.x, y: v.y, z: v.z, sx: v.r, sy: v.h, sz: v.r, yaw });
     else if (v.kind === 'shrub') shrubs.push({ x: v.x, y: v.y, z: v.z, sx: v.r, sy: v.h, sz: v.r, yaw });
     else ground.push({ x: v.x, y: v.y, z: v.z, sx: v.r * 1.4, sy: 1, sz: v.r * 1.4, yaw });
   }
+  if (mobile) {
+    // Keep all 31 palms + <= 1,450 total shrubs/ground (<= 1,500 instances, ~30k tris vs 1.13M tris)
+    shrubs = thin(shrubs, 950, 1.18);
+    ground = thin(ground, 480, 1.35);
+  }
   const leaf = (c, it) => c.setHSL(0.25 + (((it.x * 7.1 + it.z * 3.7) % 1 + 1) % 1) * 0.04, 0.38, 0.2 + (((it.x * 1.7 + it.z * 5.3) % 1 + 1) % 1) * 0.1);
-  const geos = { palm: palmGeo(), shrub: shrubGeo(), ground: groundGeo() };
+  const geos = { palm: palmGeo(mobile), shrub: shrubGeo(mobile), ground: groundGeo() };
   const counts = { palms: palms.length, shrubs: shrubs.length, ground: ground.length, meshes: 0 };
   for (const [items, geo, mat, colorFn, name] of [[palms, geos.palm, palmMat, null, 'veg_palms'], [shrubs, geos.shrub, shrubMat, leaf, 'veg_shrubs'], [ground, geos.ground, groundMat, null, 'veg_ground']]) {
     for (const part of chunks(items)) {

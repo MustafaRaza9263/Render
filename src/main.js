@@ -7,7 +7,6 @@ import { fetchArrayBuffer, preloadVegetation } from './net.js';
 import { buildCompoundPlanting } from './props.js';
 import { stripTowerGlb } from './interior/gstrip.js';
 import './sheet.js';
-import { createTour } from './tour.js';
 import { createCourtyardView } from './courtyardView.js';
 import { createMapboxHost, MAP_VIEWS } from './mapboxHost.js';
 
@@ -348,10 +347,14 @@ async function build() {
     mobile: IS_MOBILE,
     lod0Allowed: !IS_MOBILE,
   });
-  const plantingP = buildCompoundPlanting(scene, M, vegPromise);
+  const plantingP = buildCompoundPlanting(scene, M, vegPromise, { mobile: IS_MOBILE });
   await realApi.firstPaint;
-  setLoad(0.88, 'Landscaping');
-  await plantingP;
+  if (!IS_MOBILE) {
+    setLoad(0.88, 'Landscaping');
+    await plantingP;
+  } else {
+    plantingP.then(() => mapboxHost.triggerRepaint()).catch(() => {});
+  }
   for (const t of realApi.towers) {
     addLabel(TOWER_NAMES[t.id] || t.id, t.x, 106, t.z, t.x < 15 ? 'left' : 'right');
   }
@@ -709,43 +712,66 @@ function initCourtyardView() {
   return courtyardView;
 }
 
+let tourLoading = null;
+async function ensureTour() {
+  if (tour) return tour;
+  if (!tourLoading) {
+    const tourBtn = $('#btn-tour');
+    tourLoading = import('./tour.js').then(({ createTour }) => {
+      initCourtyardView();
+      tour = createTour({
+        map: mapboxHost.map,
+        mapboxHost,
+        scene,
+        realApi,
+        canvas: mapboxHost.canvas,
+        applyMode,
+        getMode: () => mode,
+        courtyardView,
+        onStart: () => {
+          if (courtyardView && courtyardView.active) courtyardView.exit(true);
+          mapboxHost.setAutoOrbit(false);
+          $('#btn-orbit')?.classList.remove('on');
+          if (tourBtn) tourBtn.classList.add('on');
+          if (fvApi && fvApi.balcony) fvApi.leaveBalcony(false);
+          document.querySelector('.fv-back')?.classList.remove('on');
+        },
+        onEnd: () => {
+          if (tourBtn) tourBtn.classList.remove('on');
+        },
+        onWalk: () => enterWalk(),
+      });
+      window.__tour = tour;
+      return tour;
+    }).catch((err) => {
+      tourLoading = null;
+      throw err;
+    });
+  }
+  return tourLoading;
+}
+
 function setupTour({ deep, wantTour }) {
-  initCourtyardView();
   const tourBtn = $('#btn-tour');
-  tour = createTour({
-    map: mapboxHost.map,
-    mapboxHost,
-    scene,
-    realApi,
-    canvas: mapboxHost.canvas,
-    applyMode,
-    getMode: () => mode,
-    courtyardView,
-    onStart: () => {
-      if (courtyardView && courtyardView.active) courtyardView.exit(true);
-      mapboxHost.setAutoOrbit(false);
-      $('#btn-orbit')?.classList.remove('on');
-      if (tourBtn) tourBtn.classList.add('on');
-      if (fvApi && fvApi.balcony) fvApi.leaveBalcony(false);
-      document.querySelector('.fv-back')?.classList.remove('on');
-    },
-    onEnd: () => {
-      if (tourBtn) tourBtn.classList.remove('on');
-    },
-    onWalk: () => enterWalk(),
-  });
-  window.__tour = tour;
   if (tourBtn) {
-    tourBtn.onclick = () => {
-      if (!tour.active) tour.start(0); else tour.exit(true);
-      tourBtn.classList.toggle('on', tour.active);
-      if (tour.active && window.matchMedia('(max-width: 768px)').matches) $('#sheet-close')?.click();
+    tourBtn.onclick = async () => {
+      tourBtn.classList.add('busy');
+      try {
+        const t = await ensureTour();
+        if (!t.active) t.start(0); else t.exit(true);
+        tourBtn.classList.toggle('on', t.active);
+        if (t.active && window.matchMedia('(max-width: 768px)').matches) $('#sheet-close')?.click();
+      } catch (err) {
+        console.warn('tour load failed', err);
+      } finally {
+        tourBtn.classList.remove('busy');
+      }
     };
   }
   if (deep) {
     if (fvApi) applyDeepFloor(deep); else pendingDeep = deep;
   } else if (wantTour) {
-    tour.start(0);
+    ensureTour().then((t) => t.start(0)).catch((err) => console.warn('tour load failed', err));
   }
 }
 
