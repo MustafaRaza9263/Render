@@ -32,15 +32,24 @@ function assetPipeline() {
       if (!publicDir || !existsSync(publicDir)) return;
       // generated binary (committed as text, tools/podium/podium.bin.gz.b64): decode before hashing public/
       ensurePodiumBin(pathToFileURL(root.endsWith(sep) ? root : root + sep));
-      // decode base64-committed static images (og-seven.jpg) before hashing public/
+      // decode base64-committed static binaries (og-seven.jpg and tour ch*.mp3) before hashing public/
       for (const b64Rel of ['og-seven.jpg.b64']) {
         const src = join(publicDir, b64Rel);
         const dst = src.slice(0, -4);
         if (existsSync(src)) writeFileSync(dst, Buffer.from(readFileSync(src, 'utf8').trim(), 'base64'));
       }
+      const tourDir = join(publicDir, 'audio', 'tour');
+      if (existsSync(tourDir)) {
+        for (const name of readdirSync(tourDir)) {
+          if (!/^ch\d+\.b64$/i.test(name)) continue;
+          const src = join(tourDir, name);
+          const dst = join(tourDir, name.replace(/\.b64$/i, '.mp3'));
+          writeFileSync(dst, Buffer.from(readFileSync(src, 'utf8').trim(), 'base64'));
+        }
+      }
       for (const file of walk(publicDir)) {
         const rel = relative(publicDir, file).split(sep).join('/');
-        if (!/\.(glb|hdr|json|webp|b64|bin)$/i.test(rel)) continue;
+        if (!/\.(glb|hdr|json|webp|b64|bin|mp3)$/i.test(rel)) continue;
         const buf = readFileSync(file);
         hashed.set(rel, createHash('sha256').update(buf).digest('hex').slice(0, 12));
       }
@@ -58,6 +67,12 @@ function assetPipeline() {
         const f = join(dist, b64Rel);
         if (existsSync(f)) unlinkSync(f);
       }
+      const distTourDir = join(dist, 'audio', 'tour');
+      if (existsSync(distTourDir)) {
+        for (const name of readdirSync(distTourDir)) {
+          if (/\.b64$/i.test(name)) unlinkSync(join(distTourDir, name));
+        }
+      }
       for (const rel of hashed.keys()) {
         const gzipIt = /\.(glb|hdr)$/i.test(rel) || rel === 'models/seven/vegetation_instances.json' || rel.startsWith('models/seven/interior/');
         if (!gzipIt) continue;
@@ -74,6 +89,19 @@ function assetPipeline() {
 
 export default defineConfig({
   base: './',
-  build: { chunkSizeWarningLimit: 2000, target: 'es2020' },
+  build: {
+    chunkSizeWarningLimit: 2000,
+    target: 'es2020',
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'mapbox', test: /node_modules[\\/]mapbox-gl/, priority: 20 },
+            { name: 'three', test: /node_modules[\\/]three/, priority: 10 },
+          ],
+        },
+      },
+    },
+  },
   plugins: [assetPipeline()],
 });
