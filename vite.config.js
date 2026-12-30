@@ -38,13 +38,6 @@ function assetPipeline() {
         const dst = src.slice(0, -4);
         if (existsSync(src)) writeFileSync(dst, Buffer.from(readFileSync(src, 'utf8').trim(), 'base64'));
       }
-      const stillDir = join(publicDir, 'stills');
-      if (existsSync(stillDir)) {
-        for (const name of readdirSync(stillDir)) {
-          if (!/\.webp\.b64$/i.test(name)) continue;
-          writeFileSync(join(stillDir, name.slice(0, -4)), Buffer.from(readFileSync(join(stillDir, name), 'utf8').trim(), 'base64'));
-        }
-      }
       const tourDir = join(publicDir, 'audio', 'tour');
       if (existsSync(tourDir)) {
         for (const name of readdirSync(tourDir)) {
@@ -73,12 +66,6 @@ function assetPipeline() {
       for (const b64Rel of ['og-seven.jpg.b64']) {
         const f = join(dist, b64Rel);
         if (existsSync(f)) unlinkSync(f);
-      }
-      const distStillDir = join(dist, 'stills');
-      if (existsSync(distStillDir)) {
-        for (const name of readdirSync(distStillDir)) {
-          if (/\.b64$/i.test(name)) unlinkSync(join(distStillDir, name));
-        }
       }
       const distTourDir = join(dist, 'audio', 'tour');
       if (existsSync(distTourDir)) {
