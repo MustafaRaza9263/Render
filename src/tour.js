@@ -76,9 +76,9 @@ const CHAPTERS = [
     mode: 'dusk',
     highlights: ['roads', 'lucky', 'plot'],
     chips: ['Shahrah-e-Pakistan', 'Rashid Minhas Rd', 'Lyari Expressway', 'M-9 Motorway', 'Lucky One Mall · 2 Min'],
-    // Opens on the wide aerial of all four glowing arteries + Lucky One Mall, then gradually descends low and close over the interchange
+    // Opens at the highest allowed level (all four glowing arteries + Lucky One Mall), then a clean, modest descent toward the interchange; never rises above `from`
     from: { center: [67.0876, 24.9408], zoom: 13.15, pitch: 44, bearing: 134 },
-    to:   { center: [67.0860, 24.9400], zoom: 14.85, pitch: 62, bearing: 146 },
+    to:   { center: [67.0868, 24.9402], zoom: 13.75, pitch: 50, bearing: 140 },
   },
   {
     eyebrow: 'THE SEVEN TOWERS MASTERPLAN',
