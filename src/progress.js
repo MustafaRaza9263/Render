@@ -154,13 +154,14 @@ export function createOpeningStill({ map, onDismissInteract = () => {} }) {
   const remove = () => {
     active = false;
     unlock();
-    for (const [t, fn, opts] of handlers) t.removeEventListener(fn, opts);
+    for (const [t, type, fn, opts] of handlers) t.removeEventListener(type, fn, opts);
     handlers.length = 0;
     if (el) el.remove();
   };
   const fade = (ms) => {
     if (!active || !el) return;
     active = false;
+    unlock();
     el.style.transition = `opacity ${ms}ms ease`;
     el.style.opacity = '0';
     setTimeout(remove, ms + 60);
@@ -175,11 +176,11 @@ export function createOpeningStill({ map, onDismissInteract = () => {} }) {
     const opts = { capture: true, passive: true };
     for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown']) {
       window.addEventListener(type, onGesture, opts);
-      handlers.push([window, type, opts]);
+      handlers.push([window, type, onGesture, opts]);
     }
     const onResize = () => { if (active) fade(220); };
     window.addEventListener('resize', onResize);
-    handlers.push([window, 'resize', onResize]);
+    handlers.push([window, 'resize', onResize, undefined]);
     // Safety: never leave the still on screen if loading stalls.
     setTimeout(() => { if (active) fade(600); }, 45000);
   } else if (el) {

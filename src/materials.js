@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as T from './textures.js';
 import { assetUrl } from './net.js';
 
+import { loadFx } from './progress.js';
 export const U = { uNight: { value: 0 }, uTime: { value: 0 } };
 
 const HASH = `
@@ -581,6 +582,8 @@ export function createRealMaterials(M, maps, { mobile = false } = {}) {
     glbInterior(R.concrete, true);
     for (const mat of Object.values(R)) cutify(mat);
   }
+  // Loading shimmer + dither dissolve (progress.js) on every exterior GLB material
+  for (const mat of Object.values(R)) loadFx(mat);
   M.real = R;
 
   // Far-shell material set: reuses R except vertical tower shell surfaces get procedural window bands + night glow
@@ -588,6 +591,7 @@ export function createRealMaterials(M, maps, { mobile = false } = {}) {
   RF.facade_white = farShellWindows(std({ name: 'facade_white', color: '#e6e1d8', roughness: 0.62, metalness: 0 }));
   RF.concrete = farShellWindows(std({ name: 'concrete', color: '#bdb8b0', roughness: 0.92, metalness: 0 }));
   RF.facade_grey_panel = farShellWindows(std({ name: 'facade_grey_panel', color: '#9a9590', roughness: 0.7, metalness: 0 }));
+  for (const mat of new Set(Object.values(RF))) loadFx(mat);
   M.realFar = RF;
   return R;
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { fastConnection, fetchArrayBuffer } from './net.js';
+import { FX } from './progress.js';
 
 // Exterior shells exported from the architect model, already baked into the
 // web/site frame (metres, Y-up). See public/models/seven/manifest.json.
@@ -97,7 +98,7 @@ function dress(root, lib) {
  * Towers inside the lod switch distance keep their place at the front of that
  * queue. lod1 stays visible until that mesh is attached.
  */
-export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {}, mobile = false, lod0Allowed = !mobile } = {}) {
+export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {}, mobile = false, lod0Allowed = !mobile, requestRender = () => {} } = {}) {
   const lib = M.real;
   const farLib = M.realFar || lib;
   const api = {
@@ -109,7 +110,10 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     arm() {},
     firstPaint: null,
     complete: null,
+    detailReady: null,
   };
+  let resolveDetail = () => {};
+  api.detailReady = new Promise((resolve) => { resolveDetail = resolve; });
   let resolveFirst = () => {};
   let rejectFirst = () => {};
   api.firstPaint = new Promise((resolve, reject) => { resolveFirst = resolve; rejectFirst = reject; });
@@ -342,7 +346,9 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     if (interacting || cameraMoving) lastActivity = performance.now();
     if (detail && farRoot) {
       const far = camera.position.distanceTo(COMPOUND_CENTER) > FAR_DISTANCE;
-      if (detail.visible === far || farRoot.visible !== far) {
+      if (FX.uRevealOn.value > 0.5) {
+        // keep the light shell under the dissolving detail until the cross-fade ends
+      } else if (detail.visible === far || farRoot.visible !== far) {
         detail.visible = !far;
         farRoot.visible = far;
         onShadow();
@@ -374,6 +380,53 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     scheduleBackground();
   };
 
+
+  /** Dither-dissolve the podium/bridges and then each tower's lod1 in, staggered, ~0.6 s each. */
+  function revealDetail(done) {
+    const groups = [];
+    const base = detail.getObjectByName('podium') ? [detail.getObjectByName('podium'), detail.getObjectByName('bridges')].filter(Boolean) : [];
+    if (base.length) groups.push(base);
+    for (const t of REAL_TOWERS) if (lods[t.id]) groups.push([lods[t.id]]);
+    if (!groups.length) { done(); return; }
+    const DUR = 600;
+    const STEP = mobile ? 110 : 140;
+    for (const g of groups) for (const o of g) o.userData.reveal = 0;
+    FX.uRevealOn.value = 1;
+    const t0 = performance.now();
+    const ease = (x) => x * x * (3 - 2 * x);
+    const tick = () => {
+      const now = performance.now();
+      let allDone = true;
+      groups.forEach((g, i) => {
+        const k = Math.min(1, Math.max(0, (now - t0 - i * STEP) / DUR));
+        if (k < 1) allDone = false;
+        const v = ease(k);
+        for (const o of g) o.userData.reveal = v;
+      });
+      requestRender();
+      if (!allDone) { requestAnimationFrame(tick); return; }
+      for (const g of groups) for (const o of g) delete o.userData.reveal;
+      done();
+    };
+    requestAnimationFrame(tick);
+  }
+
+
+  /** Light sweep up the light shell while the detailed models stream in. */
+  let shimmerRaf = 0;
+  function startShimmer() {
+    const t0 = performance.now();
+    const tick = () => {
+      shimmerRaf = 0;
+      if (FX.uShimmer.value < 0 && detail && FX.uRevealOn.value < 0.5 && !farRoot.visible) return;
+      if (detail && FX.uRevealOn.value < 0.5 && !farRoot.visible) { FX.uShimmer.value = 0; return; }
+      FX.uShimmer.value = Math.max(0.001, (performance.now() - t0) / 1000);
+      requestRender();
+      shimmerRaf = requestAnimationFrame(tick);
+    };
+    shimmerRaf = requestAnimationFrame(tick);
+  }
+
   shellPromise = (async () => {
     if (!MeshoptDecoder.supported) throw new Error('Meshopt decoder is not supported in this browser');
     await MeshoptDecoder.ready;
@@ -390,6 +443,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     farRoot = farGltf.scene;
     root.add(farRoot);
     farRoot.visible = true;
+    startShimmer();
     onProgress(1, 'Scene ready');
     onShadow();
     resolveFirst();
@@ -434,9 +488,16 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     }
     root.add(detail);
     detail.visible = true;
-    farRoot.visible = false;
     if (lastCamera) api.update(lastCamera);
-    onShadow();
+    // Cross-fade the detailed podium + towers in over the light site_far shell, tower by tower (dither dissolve).
+    revealDetail(() => {
+      farRoot.visible = false;
+      FX.uRevealOn.value = 0;
+      FX.uShimmer.value = 0;
+      onShadow();
+      requestRender();
+      resolveDetail();
+    });
   })().then(() => {
     const initial = new URLSearchParams(location.search).get('view') || 'aerial';
     if (lod0Allowed && CLOSE_VIEWS.has(initial)) {
@@ -447,6 +508,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
   }).catch((err) => {
     rejectFirst(err);
     resolveComplete();
+    resolveDetail();
   });
 
   return api;
