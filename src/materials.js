@@ -513,11 +513,53 @@ function glbInterior(mat, floor) {
 /** PBR set for the semantic materials baked into the exterior GLBs.
  *  Glass reflects the scene environment (an HDRI when one is loaded). Openings are
  *  already modeled, so the procedural mullion shader is not applied. */
-export function createRealMaterials(M, maps) {
+/** Procedural window bands + warm night glow for site_far.glb vertical tower walls (which have only 64 glass tris)
+ *  so the instant first-paint shell and far-distance zoom never read as blank solid grey blocks. */
+function farShellWindows(mat) {
+  return chain(mat, 'farwin', (sh) => {
+    sh.uniforms.uNight = U.uNight;
+    worldVaryings(sh, 'vFar');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        float vert = 1.0 - step(0.45, abs(vFarN.y));
+        float tower = step(31.0, vFarW.y) * (1.0 - step(124.0, vFarW.y));
+        vec3 an = abs(vFarN);
+        float hz = an.x > an.z ? vFarW.z : vFarW.x;
+        float fy = fract((vFarW.y - 0.3) / 3.048);
+        float fx = fract(hz / 3.4);
+        float winBand = smoothstep(0.18, 0.24, fy) * (1.0 - smoothstep(0.76, 0.82, fy))
+                      * smoothstep(0.10, 0.16, fx) * (1.0 - smoothstep(0.84, 0.90, fx));
+        float mask = vert * tower * winBand;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.24, 0.30), mask * 0.72);
+      }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        float vert = 1.0 - step(0.45, abs(vFarN.y));
+        float tower = step(31.0, vFarW.y) * (1.0 - step(124.0, vFarW.y));
+        vec3 an = abs(vFarN);
+        float hz = an.x > an.z ? vFarW.z : vFarW.x;
+        vec2 cell = floor(vec2(hz / 3.4, (vFarW.y - 0.3) / 3.048));
+        float face = an.x > an.z ? sign(vFarN.x) : 2.0 * sign(vFarN.z);
+        float fy = fract((vFarW.y - 0.3) / 3.048);
+        float fx = fract(hz / 3.4);
+        float winBand = smoothstep(0.20, 0.26, fy) * (1.0 - smoothstep(0.74, 0.80, fy))
+                      * smoothstep(0.12, 0.18, fx) * (1.0 - smoothstep(0.82, 0.88, fx));
+        float r = h21(cell + vec2(face * 31.7, 5.3));
+        float r2 = h21(cell * 1.31 + vec2(7.1 + face, 2.9));
+        float on = step(0.44, r) * vert * tower * winBand;
+        vec3 warm = mix(vec3(1.0, 0.68, 0.36), vec3(1.0, 0.86, 0.64), r2);
+        totalEmissiveRadiance += warm * on * (0.9 + 1.4 * r2) * uNight * uNight;
+      }`);
+  });
+}
+
+export function createRealMaterials(M, maps, { mobile = false } = {}) {
   const std = (p) => new THREE.MeshStandardMaterial(p);
-  const phys = (p) => new THREE.MeshPhysicalMaterial(p);
+  const phys = (p) => mobile ? new THREE.MeshStandardMaterial(p) : new THREE.MeshPhysicalMaterial(p);
   const paint = (mat, normalScale) => {
-    if (!maps) return mat;
+    if (!maps || mobile) return mat;
     mat.normalMap = maps.nor;
     mat.roughnessMap = maps.rough;
     mat.normalScale = new THREE.Vector2(normalScale, normalScale);
@@ -534,17 +576,26 @@ export function createRealMaterials(M, maps) {
   R.podium_court_red = std({ name: 'podium_court_red', color: '#a8443a', roughness: 0.88 });
   R.jogging_pink = std({ name: 'jogging_pink', color: '#c8746a', roughness: 0.92 });
   R.solar = phys({ name: 'solar', color: '#1d2a3f', roughness: 0.18, metalness: 0.4, side: THREE.DoubleSide, envMapIntensity: 1.2 });
-  R.gold_logo = phys({ name: 'gold_logo', color: '#c9a227', roughness: 0.28, metalness: 1, envMapIntensity: 1.5, reflectivity: 0.8 });
-  // Blue-grey reflective glass. Clearcoat supplies a fresnel sheen on top of the env reflection.
-  R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: 0.04, ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06, envMapIntensity: 2.15, emissive: '#000000' });
-  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, specularIntensity: 1 });
+  R.gold_logo = phys({ name: 'gold_logo', color: '#c9a227', roughness: 0.28, metalness: 1, envMapIntensity: 1.5, ...(mobile ? {} : { reflectivity: 0.8 }) });
+  // Blue-grey reflective glass. Clearcoat supplies a fresnel sheen on desktop; mobile uses lighter Standard PBR with the same litWindows shader.
+  R.glass = phys({ name: 'glass', color: '#3a5162', roughness: 0.04, metalness: mobile ? 0.18 : 0.04, ...(mobile ? {} : { ior: 1.52, specularIntensity: 1, clearcoat: 0.4, clearcoatRoughness: 0.06 }), envMapIntensity: 2.15, emissive: '#000000' });
+  R.balcony_glass_rail = phys({ name: 'balcony_glass_rail', color: '#9eb4be', roughness: 0.04, metalness: 0.02, transparent: true, opacity: 0.42, envMapIntensity: 1.9, side: THREE.DoubleSide, depthWrite: false, ...(mobile ? {} : { specularIntensity: 1 }) });
   R.water_pool = phys({ name: 'water_pool', color: '#2f8fb3', roughness: 0.05, metalness: 0.02, normalMap: M.water.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.45, emissive: '#1aa6d8', emissiveIntensity: 0.04, transparent: true, opacity: 0.9 });
   litWindows(R.glass);
   uplightWash(R.facade_white);
-  parkingConcrete(R.concrete);
-  glbInterior(R.facade_white, false);
-  glbInterior(R.concrete, true);
-  for (const mat of Object.values(R)) cutify(mat);
+  if (!mobile) {
+    parkingConcrete(R.concrete);
+    glbInterior(R.facade_white, false);
+    glbInterior(R.concrete, true);
+    for (const mat of Object.values(R)) cutify(mat);
+  }
   M.real = R;
+
+  // Far-shell material set: reuses R except vertical tower shell surfaces get procedural window bands + night glow
+  const RF = { ...R };
+  RF.facade_white = farShellWindows(std({ name: 'facade_white', color: '#e6e1d8', roughness: 0.62, metalness: 0 }));
+  RF.concrete = farShellWindows(std({ name: 'concrete', color: '#bdb8b0', roughness: 0.92, metalness: 0 }));
+  RF.facade_grey_panel = farShellWindows(std({ name: 'facade_grey_panel', color: '#9a9590', roughness: 0.7, metalness: 0 }));
+  M.realFar = RF;
   return R;
 }

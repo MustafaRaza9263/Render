@@ -44,6 +44,10 @@ const WALK_ENABLED = (() => {
   return !(/Android|iPhone|iPod|iPad|Mobile/i.test(ua) || ipadOS || touchOnly || small);
 })();
 document.body.classList.toggle('no-walk', !WALK_ENABLED);
+const IS_MOBILE = !WALK_ENABLED || Q === 'low';
+const TARGET_DPR = IS_MOBILE
+  ? Math.min(window.devicePixelRatio || 1, (Q === 'low' || (navigator.deviceMemory || 8) <= 4) ? 1.25 : 1.5)
+  : (window.devicePixelRatio || 1);
 
 const $ = (s) => document.querySelector(s);
 const setLoad = (p, msg) => { $('#bar-fill').style.width = (p * 100) + '%'; $('#load-msg').textContent = msg; };
@@ -64,7 +68,7 @@ $('#app').appendChild(labelRenderer.domElement);
 // ---------------- lights ----------------
 const focus = new THREE.Vector3(16, 45, -6);
 const sun = new THREE.DirectionalLight('#fff4e5', 3.2);
-sun.castShadow = true;
+sun.castShadow = !IS_MOBILE;
 const SM = +(params.get('sm') || (Q === 'low' ? 1024 : Q === 'high' ? 4096 : 2048));
 sun.shadow.mapSize.set(SM, SM);
 const sc = sun.shadow.camera;
@@ -213,6 +217,9 @@ const mapboxHost = createMapboxHost({
   initialLight: mode,
   initialView: MAP_VIEWS[initialView] ? initialView : 'aerial',
   preserveDrawingBuffer: SHOT,
+  pixelRatio: TARGET_DPR,
+  antialias: !IS_MOBILE,
+  mobile: IS_MOBILE,
   isActive: () => !(walk && walk.owns) && !(courtyardView && courtyardView.active),
   consumeShadowDirty: () => {
     if (!shadowDirty) return false;
@@ -267,21 +274,26 @@ function buildMapHdri(buf) {
   }
 }
 
-const hdrPromise = fetchArrayBuffer('textures/kloofendal_43d_clear_puresky_1k.hdr', { priority: 0 })
-  .then((buf) => {
-    hdrBuffer = buf;
-    buildMapHdri(buf);
-    return buf;
-  })
-  .catch((err) => { console.warn('hdri', err); return null; });
+// On phones skip the 652 KB 1K FloatType HDRI (procedural envSky PMREM is fast & GPU-safe); desktop keeps full HDRI.
+const hdrPromise = IS_MOBILE
+  ? Promise.resolve(null)
+  : fetchArrayBuffer('textures/kloofendal_43d_clear_puresky_1k.hdr', { priority: 0 })
+      .then((buf) => {
+        hdrBuffer = buf;
+        buildMapHdri(buf);
+        return buf;
+      })
+      .catch((err) => { console.warn('hdri', err); return null; });
 
-// Pre-warm key compound assets in parallel
+// Pre-warm far shell first so firstPaint resolves immediately; desktop also pre-warms lod1/podium/bridges
 fetchArrayBuffer('models/seven/site_far.glb', { priority: 0 });
-for (const id of ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']) {
-  fetchArrayBuffer(`models/seven/towers/${id}_lod1.glb`, { priority: 1 });
+if (!IS_MOBILE) {
+  for (const id of ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']) {
+    fetchArrayBuffer(`models/seven/towers/${id}_lod1.glb`, { priority: 1 });
+  }
+  fetchArrayBuffer('models/seven/podium.glb', { priority: 1 });
+  fetchArrayBuffer('models/seven/bridges.glb', { priority: 1 });
 }
-fetchArrayBuffer('models/seven/podium.glb', { priority: 1 });
-fetchArrayBuffer('models/seven/bridges.glb', { priority: 1 });
 
 // ---------------- labels ----------------
 const labels = [];
@@ -327,12 +339,14 @@ async function build() {
   const maxAniso = mapboxHost.renderer ? mapboxHost.renderer.capabilities.getMaxAnisotropy() : 8;
   M = createMaterials(maxAniso);
   grassField = addGrassField(scene, M);
-  const plaster = await loadPlasterMaps().catch((err) => { console.warn('plaster maps', err); return null; });
-  createRealMaterials(M, plaster);
+  const plaster = IS_MOBILE ? null : await loadPlasterMaps().catch((err) => { console.warn('plaster maps', err); return null; });
+  createRealMaterials(M, plaster, { mobile: IS_MOBILE });
   const { loadRealCompound } = await import('./real.js');
   realApi = loadRealCompound(scene, M, {
     onProgress: (t, msg) => setLoad(0.18 + t * 0.68, msg),
     onShadow: () => scheduleShadows(),
+    mobile: IS_MOBILE,
+    lod0Allowed: !IS_MOBILE,
   });
   const plantingP = buildCompoundPlanting(scene, M, vegPromise);
   await realApi.firstPaint;
