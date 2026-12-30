@@ -1,16 +1,19 @@
-# Vite content-hashed bundles
+# Vite content-hashed bundles.
+# Not "immutable": Cloudflare applies these headers to 404s too, so a request that lands mid-deploy
+# would otherwise pin a 404 in the browser for a year ("Model failed to load"). Short max-age + revalidation
+# keeps repeat visits cheap (304s) and lets any bad response heal within minutes.
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=600, must-revalidate
 
 # Models and textures are requested with ?v=<content hash>
 /models/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=600, must-revalidate
 
 /textures/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=600, must-revalidate
 
 /audio/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=600, must-revalidate
 
 /stills/*
   Cache-Control: public, max-age=86400
