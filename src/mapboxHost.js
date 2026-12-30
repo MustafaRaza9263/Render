@@ -115,6 +115,9 @@ export function createMapboxHost({
   initialLight = 'day',
   initialView = 'aerial',
   preserveDrawingBuffer = false,
+  pixelRatio = null,
+  antialias = true,
+  mobile = false,
   onRendererReady = () => {},
   onBeforeRender = () => {},
   onInteract = () => {},
@@ -127,6 +130,14 @@ export function createMapboxHost({
   let currentStyle = MAP_STYLES[initialStyle] ? initialStyle : 'standard';
   let currentLight = initialLight;
 
+  // Mapbox GL v3 reads window.devicePixelRatio directly in _resizeCanvas; cap it on phones before Map init.
+  const effectiveDpr = pixelRatio && pixelRatio > 0 ? Math.min(window.devicePixelRatio || 1, pixelRatio) : (window.devicePixelRatio || 1);
+  if (mobile && pixelRatio && (window.devicePixelRatio || 1) > effectiveDpr) {
+    try {
+      Object.defineProperty(window, 'devicePixelRatio', { value: effectiveDpr, configurable: true });
+    } catch { /* non-configurable in some browsers */ }
+  }
+
   const map = new mapboxgl.Map({
     container,
     style: MAP_STYLES[currentStyle],
@@ -137,7 +148,8 @@ export function createMapboxHost({
     maxPitch: 85,
     minZoom: 11,
     maxZoom: 20,
-    antialias: true,
+    antialias,
+    pixelRatio: effectiveDpr,
     preserveDrawingBuffer,
     attributionControl: true,
     config: {
@@ -145,9 +157,9 @@ export function createMapboxHost({
         lightPreset: currentLight,
         showPlaceLabels: true,
         showRoadLabels: true,
-        showPointOfInterestLabels: true,
-        showTransitLabels: true,
-        show3dObjects: true,
+        showPointOfInterestLabels: !mobile,
+        showTransitLabels: !mobile,
+        show3dObjects: !mobile,
       },
     },
   });
@@ -322,7 +334,7 @@ export function createMapboxHost({
         mapRenderer = new THREE.WebGLRenderer({
           canvas: m.getCanvas(),
           context: gl,
-          antialias: true,
+          antialias,
         });
         mapRenderer.autoClear = false;
         mapRenderer.shadowMap.enabled = false;
@@ -443,14 +455,101 @@ export function createMapboxHost({
     map.triggerRepaint();
   }
 
+  const FALLBACK_STYLE = 'mapbox://styles/mapbox/streets-v12';
+  const STYLE_TIMEOUT_MS = 12000;
   let styleResolve = () => {};
+  let readySettled = false;
+  let styleAttempt = 0; // 0 = initial standard, 1 = retry standard, 2 = streets-v12 fallback
+  let styleTimer = 0;
+  const finishReady = (info = { ok: true }) => {
+    if (readySettled) return;
+    readySettled = true;
+    clearTimeout(styleTimer);
+    styleResolve(info);
+  };
   const ready = new Promise((r) => { styleResolve = r; });
+
+  function recoverStyle(reason) {
+    if (styleReadyOnce || readySettled) return;
+    clearTimeout(styleTimer);
+    styleAttempt++;
+    if (styleAttempt === 1) {
+      console.warn('Mapbox style load failed/timed out, retrying Standard:', reason);
+      try { map.setStyle(MAP_STYLES[currentStyle]); } catch { /* ignore */ }
+      styleTimer = setTimeout(() => recoverStyle('retry-timeout'), STYLE_TIMEOUT_MS);
+    } else if (styleAttempt === 2) {
+      console.warn('Mapbox Standard retry failed, falling back to streets-v12:', reason);
+      try { map.setStyle(FALLBACK_STYLE); } catch { /* ignore */ }
+      styleTimer = setTimeout(() => recoverStyle('fallback-timeout'), 10000);
+    } else {
+      console.warn('Mapbox fallback timed out, continuing without blocking loader:', reason);
+      finishReady({ ok: false, reason });
+    }
+  }
+
+  styleTimer = setTimeout(() => recoverStyle('timeout'), STYLE_TIMEOUT_MS);
+
+  map.on('error', (e) => {
+    const msg = (e && e.error && (e.error.message || String(e.error))) || 'mapbox-error';
+    if (!styleReadyOnce) {
+      // Trigger retry/fallback on fatal style/network/token errors before first load
+      if (/style|failed to fetch|network|401|403|404|webgl|timeout/i.test(msg)) {
+        recoverStyle(msg);
+      }
+    }
+  });
 
   map.on('style.load', () => {
     styleReadyOnce = true;
+    clearTimeout(styleTimer);
     installLayers();
-    styleResolve();
+    finishReady({ ok: true, fallback: styleAttempt >= 2 });
   });
+
+  // WebGL context loss / restoration recovery on mobile GPUs
+  let ctxToast = null;
+  let ctxReloadTimer = 0;
+  function showCtxToast(show) {
+    if (show) {
+      if (!ctxToast) {
+        ctxToast = document.createElement('div');
+        ctxToast.textContent = 'Reloading 3D…';
+        ctxToast.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;padding:8px 14px;border-radius:999px;background:rgba(14,16,22,0.88);color:#f3dfb0;font:500 13px/1.2 system-ui,sans-serif;border:1px solid rgba(216,181,108,0.45);pointer-events:none';
+        document.body.appendChild(ctxToast);
+      }
+      ctxToast.style.display = 'block';
+    } else if (ctxToast) {
+      ctxToast.style.display = 'none';
+    }
+  }
+  canvasEl.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    showCtxToast(true);
+    clearTimeout(ctxReloadTimer);
+    ctxReloadTimer = setTimeout(() => {
+      try {
+        const last = Number(sessionStorage.getItem('seven.ctxReload') || '0');
+        if (Date.now() - last > 30000) {
+          sessionStorage.setItem('seven.ctxReload', String(Date.now()));
+          location.reload();
+        }
+      } catch {
+        location.reload();
+      }
+    }, 4000);
+  }, false);
+  canvasEl.addEventListener('webglcontextrestored', () => {
+    clearTimeout(ctxReloadTimer);
+    showCtxToast(false);
+    mapRenderer = null;
+    if (styleReadyOnce) {
+      try {
+        if (map.getLayer('seven-towers-3d')) map.removeLayer('seven-towers-3d');
+      } catch { /* ignore */ }
+      installLayers();
+    }
+    map.triggerRepaint();
+  }, false);
 
   // Track user gestures to stop auto-orbit / free-camera animations
   let freeAnim = null;
