@@ -103,18 +103,10 @@ export function leafify(mat, scale = 5.0) {
 }
 
 export function createMaterials(maxAniso = 8) {
-  const sign = T.makeSignTexture();
-  const ground = T.makeGroundTexture(); ground.repeat.set(0.04, 0.04);
-  const grass = T.makeGrassTexture(); grass.repeat.set(1, 1);
-  const paver = T.makePaverTexture(); paver.repeat.set(0.25, 0.25);
-  const deck = T.makeDeckTexture(); deck.repeat.set(0.35, 0.35);
-  const road = T.makeRoadTexture();
-  const stripes = T.makeStripeTexture();
+  // Only waterN is used by the real GLB compound (R.water_pool); skip the 11 unused legacy procedural CanvasTextures on startup.
   const waterN = T.makeWaterNormal(); waterN.repeat.set(0.15, 0.15);
-  const panel = T.makePanelTexture(); panel.repeat.set(0.5, 0.5);
-  const solar = T.makeSolarTexture(); solar.repeat.set(0.5, 0.5);
-  const [fac1, fac1e] = T.makeFacadeTexture(4); fac1.repeat.set(1 / 21, 1 / 24); fac1e.repeat.copy(fac1.repeat);
-  for (const t of [sign, ground, grass, paver, deck, road, stripes, panel, solar, fac1, fac1e]) t.anisotropy = maxAniso;
+  waterN.anisotropy = Math.min(maxAniso, 4);
+  const sign = null, ground = null, grass = null, paver = null, deck = null, road = null, stripes = null, panel = null, solar = null, fac1 = null, fac1e = null;
 
   const std = (o) => new THREE.MeshStandardMaterial(o);
   const M = {};

@@ -3,7 +3,7 @@
 // 2. Zero-byte procedural Web Audio API luxury architectural film score with automatic music ducking
 // Zero network cost on initial page load — nothing loads or initializes until the user starts the tour.
 
-const BASE_AUDIO = `${import.meta.env.BASE_URL}audio/tour/`;
+import { assetUrl } from './net.js';
 
 // Warm, expansive architectural chord progression (Hz) — Dm9 -> Fmaj9 -> Bbmaj7 -> Csus2 -> Gm9 -> Dm9 -> Am7 -> Dmaj9
 const CHORDS = [
@@ -229,33 +229,15 @@ export function createTourAudio() {
     src.stop(now + 1.1);
   }
 
-  const blobUrlPromises = new Map();
-  function loadChapterBlobUrl(index) {
-    if (blobUrlPromises.has(index)) return blobUrlPromises.get(index);
-    const p = fetch(`${BASE_AUDIO}ch${index + 1}.b64`)
-      .then((r) => {
-        if (!r.ok) throw new Error('b64 fetch failed');
-        return r.text();
-      })
-      .then((b64) => {
-        const bin = atob(b64.trim());
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
-      })
-      .catch(() => `${BASE_AUDIO}ch${index + 1}.mp3`);
-    blobUrlPromises.set(index, p);
-    return p;
+  function chapterUrl(index) {
+    return assetUrl(`audio/tour/ch${index + 1}.mp3`);
   }
 
   function getAudioEl(index) {
     if (audioCache.has(index)) return audioCache.get(index);
-    const el = new Audio();
+    const el = new Audio(chapterUrl(index));
     el.preload = 'auto';
     audioCache.set(index, el);
-    loadChapterBlobUrl(index).then((url) => {
-      if (el.src !== url) el.src = url;
-    });
     return el;
   }
 
@@ -298,16 +280,13 @@ export function createTourAudio() {
     };
 
     // Slight cinematic beat (0.35s) before narrator begins speaking
-    loadChapterBlobUrl(index).then((url) => {
-      if (el.src !== url) el.src = url;
-      setTimeout(() => {
-        if (activeVo !== el || paused) return;
-        setDucking(true);
-        el.play().catch(() => {
-          setDucking(false);
-        });
-      }, 350);
-    });
+    setTimeout(() => {
+      if (activeVo !== el || paused) return;
+      setDucking(true);
+      el.play().catch(() => {
+        setDucking(false);
+      });
+    }, 350);
   }
 
   function setMuted(next) {
