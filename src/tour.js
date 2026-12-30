@@ -76,9 +76,9 @@ const CHAPTERS = [
     mode: 'dusk',
     highlights: ['roads', 'lucky', 'plot'],
     chips: ['Shahrah-e-Pakistan', 'Rashid Minhas Rd', 'Lyari Expressway', 'M-9 Motorway', 'Lucky One Mall · 2 Min'],
-    // ONE unified aerial frame showing Plot LA-4, all 4 glowing golden arteries, AND glowing 3D Lucky One Mall together
+    // Opens on the wide aerial of all four glowing arteries + Lucky One Mall, then gradually descends low and close over the interchange
     from: { center: [67.0876, 24.9408], zoom: 13.15, pitch: 44, bearing: 134 },
-    to:   { center: [67.0874, 24.9396], zoom: 13.55, pitch: 48, bearing: 150 },
+    to:   { center: [67.0860, 24.9400], zoom: 14.85, pitch: 62, bearing: 146 },
   },
   {
     eyebrow: 'THE SEVEN TOWERS MASTERPLAN',

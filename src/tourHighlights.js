@@ -58,8 +58,8 @@ const BADGE_CSS = `
   transition:opacity .42s cubic-bezier(.22,1,.36,1),transform .42s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}
 .th-arr.on{opacity:1;transform:scale(1)}
 .th-arr svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))}
-.th-arr-lbl{position:absolute;white-space:nowrap;color:#fdf9ef;font:600 10.5px/1 inherit;letter-spacing:.14em;text-transform:uppercase;
-  text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 1px rgba(0,0,0,.95)}
+.th-arr-lbl{position:absolute;white-space:nowrap;color:#7fe3ff;font:700 13.5px/1 inherit;letter-spacing:.12em;text-transform:uppercase;
+  text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95),0 0 10px rgba(0,20,40,.75)}
 `;
 
 // Multi-comet Mapbox line-gradient expression: 3 luminous fast-moving golden-ivory highway streaks per road!
