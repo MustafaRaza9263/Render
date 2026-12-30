@@ -18,34 +18,10 @@
   <meta name="twitter:title" content="The Seven — Seven Towers · Interactive 3D" />
   <meta name="twitter:description" content="Seven towers. One landmark. Explore The Seven in interactive 3D." />
   <meta name="twitter:image" content="https://render.famwebdeveloper03.workers.dev/og-seven.jpg" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-phone-portrait.webp" media="(orientation: portrait) and (max-width: 600px)" fetchpriority="high" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-phone-landscape.webp" media="(orientation: landscape) and (max-height: 500px)" fetchpriority="high" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-tablet-portrait.webp" media="(orientation: portrait) and (min-width: 601px) and (max-width: 1024px)" fetchpriority="high" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-tablet-landscape.webp" media="(orientation: landscape) and (min-height: 501px) and (max-width: 1279px) and (max-aspect-ratio: 3/2)" fetchpriority="high" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-desktop-16x10.webp" media="(min-width: 1280px) and (max-aspect-ratio: 17/10)" fetchpriority="high" />
-  <link rel="preload" as="image" type="image/webp" href="./stills/aerial-desktop-16x9.webp" media="(min-width: 1280px) and (min-aspect-ratio: 17/10)" fetchpriority="high" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
   <div id="app"><div id="map"></div></div>
-  <div id="opening-still" aria-hidden="true"><img id="opening-still-img" alt="" decoding="sync" fetchpriority="high" /></div>
-  <script>
-    (function () {
-      var el = document.getElementById('opening-still');
-      var img = document.getElementById('opening-still-img');
-      var p = new URLSearchParams(location.search);
-      var view = (p.get('view') || 'aerial').toLowerCase();
-      var light = (p.get('light') || p.get('mode') || 'day').toLowerCase();
-      var skip = p.has('shot') || p.has('nostill') || !!p.get('tower') || p.get('tour') === '1' || view !== 'aerial' || light !== 'day' || p.get('map') === 'satellite';
-      if (skip) { el.remove(); return; }
-      var stills = [['phone-portrait', 390 / 844], ['tablet-portrait', 820 / 1180], ['tablet-landscape', 1180 / 820], ['desktop-16x10', 1.6], ['desktop-16x9', 1920 / 1080], ['phone-landscape', 844 / 390]];
-      var a = window.innerWidth / Math.max(1, window.innerHeight);
-      var best = stills[0], bd = Infinity;
-      for (var i = 0; i < stills.length; i++) { var d = Math.abs(Math.log(a / stills[i][1])); if (d < bd) { bd = d; best = stills[i]; } }
-      img.src = './stills/aerial-' + best[0] + '.webp';
-      document.documentElement.classList.add('has-still');
-    })();
-  </script>
   <div id="loader">
     <div class="brand"><span class="seven">7</span><span class="word">S E V E N</span></div>
     <div class="bar"><div id="bar-fill"></div></div>
