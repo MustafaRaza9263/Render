@@ -54,14 +54,14 @@ const CHAPTERS = [
   {
     eyebrow: 'THE SEVEN · KARACHI',
     title: 'A Landmark Above the Skyline',
-    caption: 'High above Karachi, a new architectural signature emerges — seven 35-storey towers rising as one landmark on Plot LA-4.',
-    dur: 13.0,
+    caption: "Rise above the ordinary. Seven towers, thirty-five floors high, one new landmark on Karachi's skyline. This is The Seven Towers, by Family Builders.",
+    dur: 13.4,
     transDur: 0,
     mode: 'day',
     clouds: true,
     phasedDescent: true,
     highlights: ['plot'],
-    chips: ['Plot LA-4 · FB Area Block 21', '7 Towers · 35 Storeys'],
+    chips: ['FB Area Block 21', '7 Towers · 35 Storeys'],
     // Opens on the previous high establishing view over Karachi (the "Karachi" label clearly visible) while the clouds part,
     // then one continuous silky dive down close to the seven towers, lowering elevation and rotating around Plot LA-4
     from: { center: [67.0810, 24.9410], zoom: 11.80, pitch: 18, bearing: 118 },
@@ -70,8 +70,8 @@ const CHAPTERS = [
   {
     eyebrow: 'CITY CONNECTIVITY & LANDMARKS',
     title: 'Four Arteries & Lucky One Mall',
-    caption: 'Positioned directly at the interchange of Shahrah-e-Pakistan and Rashid Minhas Road, with instant access to Lyari Expressway and the M-9 Motorway — and Lucky One Mall glowing just two minutes away.',
-    dur: 16.6,
+    caption: "Here, the city comes to you. Right on Shahrah-e-Pakistan, just two minutes from LuckyOne Mall, with top hospitals, schools, and Karachi's main roads close by.",
+    dur: 13.6,
     transDur: 1.5,
     mode: 'dusk',
     highlights: ['roads', 'lucky', 'plot'],
@@ -81,10 +81,10 @@ const CHAPTERS = [
     to:   { center: [67.0874, 24.9396], zoom: 13.55, pitch: 48, bearing: 150 },
   },
   {
-    eyebrow: 'PLOT LA-4 MASTERPLAN',
+    eyebrow: 'THE SEVEN TOWERS MASTERPLAN',
     title: 'Seven Iconic Towers',
-    caption: 'Meet the seven iconic towers: Elite, Oasis, Imperial, Alpha, Harmony, Cove, and Nexus — sculpted in harmony around a private urban sanctuary.',
-    dur: 13.7,
+    caption: 'Seven bodies. One vibrant soul. Alpha, with its learning center. Imperial, built for indoor sports. Harmony, with a play area and daycare. Cove, a lounge to unwind. Nexus, a lively clubhouse. Elite, a state-of-the-art gym. And Oasis, with its spa pool and sauna.',
+    dur: 23.2,
     transDur: 1.6,
     mode: 'dusk',
     highlights: ['plot'],
@@ -94,21 +94,21 @@ const CHAPTERS = [
     to:   { center: [67.0858, 24.9438], zoom: 17.48, pitch: 58, bearing: 186 },
     // Word-aligned cue timestamps for the Kokoro am_michael voiceover (seconds from voiceover start)
     towerCues: [
-      { atSec: 2.58,  towers: ['T1'], spec: 'ELITE',    chip: 'Elite' },
-      { atSec: 3.38,  towers: ['T2'], spec: 'OASIS',    chip: 'Oasis' },
-      { atSec: 4.44,  towers: ['T3'], spec: 'IMPERIAL', chip: 'Imperial' },
-      { atSec: 5.30,  towers: ['T4'], spec: 'ALPHA',    chip: 'Alpha' },
-      { atSec: 6.06,  towers: ['T5'], spec: 'HARMONY',  chip: 'Harmony' },
-      { atSec: 6.74,  towers: ['T6'], spec: 'COVE',     chip: 'Cove' },
-      { atSec: 7.36,  towers: ['T7'], spec: 'NEXUS',    chip: 'Nexus' },
-      { atSec: 8.32,  towers: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'], spec: 'THE SEVEN · PRIVATE URBAN SANCTUARY', chip: '' },
+      { atSec: 0.12,  towers: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'], spec: 'SEVEN BODIES · ONE VIBRANT SOUL', chip: '' },
+      { atSec: 3.10,  towers: ['T4'], spec: 'ALPHA', chip: 'Alpha' },
+      { atSec: 5.18,  towers: ['T3'], spec: 'IMPERIAL', chip: 'Imperial' },
+      { atSec: 7.79,  towers: ['T5'], spec: 'HARMONY', chip: 'Harmony' },
+      { atSec: 10.54,  towers: ['T6'], spec: 'COVE', chip: 'Cove' },
+      { atSec: 13.23,  towers: ['T7'], spec: 'NEXUS', chip: 'Nexus' },
+      { atSec: 15.75,  towers: ['T1'], spec: 'ELITE', chip: 'Elite' },
+      { atSec: 18.64,  towers: ['T2'], spec: 'OASIS', chip: 'Oasis' },
     ],
   },
   {
     eyebrow: 'INSIDE THE COMPOUND',
     title: 'Car-Free Courtyard Living',
-    caption: 'Step into a serene, car-free landscaped courtyard where lush podium gardens open dramatically to 35 storeys overhead.',
-    dur: 11.3,
+    caption: 'Step inside a gated, car-free community. Gardens at your feet, thirty-five floors above you, and round-the-clock security all around.',
+    dur: 12.1,
     transDur: 0,
     mode: 'day',
     highlights: [],
@@ -126,8 +126,8 @@ const CHAPTERS = [
   {
     eyebrow: 'THE CONNECT @ 20F',
     title: 'Elevated Skybridge Community',
-    caption: 'Walk The Connect on the 20th floor — uniting all seven towers with an infinity sky pool, wellness club, lounges, and gardens.',
-    dur: 11.5,
+    caption: 'On the twentieth floor, The Connect unites all seven towers into one grand amenity space. A place to relax, recharge, and meet your neighbours, high above the city.',
+    dur: 13.7,
     transDur: 0,
     mode: 'day',
     highlights: [],
@@ -145,43 +145,41 @@ const CHAPTERS = [
   },
   {
     eyebrow: 'TAILORED RESIDENCES',
-    title: '2 to 6 Bed Luxury Apartments',
-    caption: 'Discover tailored luxury residences across twenty-nine floors: spacious two-bedroom homes in Imperial and Alpha, refined three-bedroom residences in Harmony, Cove, and Nexus, expansive four-bedroom suites in Elite and Oasis, grand five-bedroom residences in Oasis, and signature six-bedroom penthouses in Nexus.',
-    dur: 24.0,
+    title: '2 to 5 Bed Luxury Apartments',
+    caption: 'Choose the home that fits your life. Two-bedroom apartments in Alpha and Imperial. Three-bedroom homes in Harmony, Cove and Nexus. Four-bedroom residences in Elite. And five-bedroom homes in Oasis, for families who want more space. Open layouts, imported fittings, and large windows in every home.',
+    dur: 24.5,
     transDur: 1.4,
     mode: 'day',
     highlights: ['plot'],
     specs: [
-      { beds: '2 Bed', towers: 'Imperial & Alpha',        group: '2B' },
+      { beds: '2 Bed', towers: 'Alpha & Imperial',        group: '2B' },
       { beds: '3 Bed', towers: 'Harmony, Cove & Nexus',   group: '3B' },
-      { beds: '4 Bed', towers: 'Elite & Oasis',           group: '4B' },
+      { beds: '4 Bed', towers: 'Elite',                   group: '4B' },
       { beds: '5 Bed', towers: 'Oasis',                   group: '5B' },
-      { beds: '6 Bed', towers: 'Nexus Penthouses',        group: '6B' },
     ],
     fullOrbit: true,
-    // One complete 360° close-up revolution around the structure while showcasing 2 to 6 Bed residences
+    // One complete 360° close-up revolution around the structure while showcasing 2 to 5 Bed residences
     from: { center: [67.0858, 24.9438], zoom: 17.35, pitch: 56, bearing: 192 },
     to:   { center: [67.0858, 24.9438], zoom: 17.42, pitch: 58, bearing: 552 },
     // Word-aligned cue timestamps for the Kokoro am_michael voiceover (seconds from voiceover start)
     towerCues: [
-      { atSec: 4.78,  towers: ['T3', 'T4'],       spec: '2 BED RESIDENCES · IMPERIAL & ALPHA',         group: '2B' },
-      { atSec: 8.48,  towers: ['T5', 'T6', 'T7'], spec: '3 BED RESIDENCES · HARMONY, COVE & NEXUS',    group: '3B' },
-      { atSec: 13.10, towers: ['T1', 'T2'],       spec: '4 BED SUITES · ELITE & OASIS',                group: '4B' },
-      { atSec: 16.68, towers: ['T2'],             spec: '5 BED RESIDENCES · OASIS',                    group: '5B' },
-      { atSec: 20.10, towers: ['T7'],             spec: '6 BED PENTHOUSES · NEXUS',                    group: '6B' },
+      { atSec: 2.59,  towers: ['T4', 'T3'], spec: '2 BED APARTMENTS · ALPHA & IMPERIAL', group: '2B' },
+      { atSec: 6.01,  towers: ['T5', 'T6', 'T7'], spec: '3 BED HOMES · HARMONY, COVE & NEXUS', group: '3B' },
+      { atSec: 9.86,  towers: ['T1'], spec: '4 BED RESIDENCES · ELITE', group: '4B' },
+      { atSec: 12.82,  towers: ['T2'], spec: '5 BED HOMES · OASIS', group: '5B' },
     ],
   },
   {
     eyebrow: 'KARACHI’S NEW ICON',
     title: 'Golden Hour to Nightfall',
-    caption: 'As twilight settles over Karachi, The Seven illuminates the skyline — ready for you to explore.',
-    dur: 11.4,
+    caption: 'SBCA approved, and built by Family Builders, trusted in Karachi for over twenty years. Book with a low down payment and easy installments. Your home at The Seven Towers is waiting.',
+    dur: 15.5,
     transDur: 1.5,
     mode: 'dusk',
     midMode: 'night',
-    midAt: 0.58,
+    midAt: 0.68,
     highlights: ['plot'],
-    chips: ['Plot LA-4 · Karachi', 'Ready to Explore in 3D'],
+    chips: ['Karachi', 'Ready to Explore in 3D'],
     // Majestic continuous pull-back, Dusk -> Luminous Nightfall with warm illuminated facades & windows
     from: { center: FRONT_LOGO, zoom: 18.90, pitch: 80, bearing: 134 },
     to:   { center: [67.0860, 24.9437], zoom: 16.55, pitch: 66, bearing: 174 },
@@ -436,7 +434,7 @@ export function createTour({
   fin.className = 'st-fin';
   fin.innerHTML = `
     <div class="st-fin-box">
-      <div class="st-fin-eye">THE SEVEN · PLOT LA-4</div>
+      <div class="st-fin-eye">THE SEVEN TOWERS · KARACHI</div>
       <div class="st-fin-title">Experience Karachi’s Landmark</div>
       <div class="st-fin-sub">Explore the seven towers in interactive 3D, step inside the landscaped compound, or replay the narrated architectural film.</div>
       <div class="st-fin-acts">
