@@ -34,9 +34,9 @@ const LOD_Y = 64;
 // lod1 from the courtyard / street / rear views (the compound is ~170 m across: at 270 m every tower was lod0). In Walk
 // mode setFocus() takes over: only the walker's own tower (or the one they stand by) is lod0. site_far
 // replaces the compound once the camera leaves the neighbourhood.
-const LOD1_DISTANCE = 900;
+const LOD1_DISTANCE = 160;
 // Start the lod0 download before the swap so the high detail is ready on arrival.
-const LOD0_FETCH = 1100;
+const LOD0_FETCH = 350;
 const FAR_DISTANCE = 2400;
 const CLOSE_VIEWS = new Set(['rear', 'street', 'courtyard', 'bridge']);
 
@@ -97,8 +97,9 @@ function dress(root, lib) {
  * Towers inside the lod switch distance keep their place at the front of that
  * queue. lod1 stays visible until that mesh is attached.
  */
-export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {} } = {}) {
+export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = () => {}, mobile = false, lod0Allowed = !mobile } = {}) {
   const lib = M.real;
+  const farLib = M.realFar || lib;
   const api = {
     towers: REAL_TOWERS,
     footprint: REAL_FOOTPRINT,
@@ -274,6 +275,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
   }
 
   function ensureLod0(ids, priority = 2, near = false) {
+    if (!lod0Allowed) return Promise.resolve();
     const pending = [];
     for (const id of ids) {
       if (!towerById[id]) continue;
@@ -299,14 +301,14 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
   }
 
   function scheduleBackground() {
-    if (!fastConnection()) return;
+    if (!lod0Allowed || !fastConnection()) return;
     clearTimeout(bgTimer);
     bgTimer = setTimeout(runBackground, 3000);
   }
 
   function runBackground() {
     bgTimer = 0;
-    if (!armed || !fastConnection() || focus !== undefined) return;   // PR-8: no background lod0 parsing while walking
+    if (!lod0Allowed || !armed || !fastConnection() || focus !== undefined) return;   // PR-8: no background lod0 parsing while walking
     const idleFor = performance.now() - lastActivity;
     if (interacting || cameraMoving || idleFor < 3000) {
       bgTimer = setTimeout(runBackground, Math.max(200, 3000 - idleFor));
@@ -347,7 +349,7 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
       }
     }
     refreshLod(camera);
-    if (!armed || !detail || focus !== undefined) return;   // PR-8: Walk mode fetches only the focus tower's lod0
+    if (!lod0Allowed || !armed || !detail || focus !== undefined) return;   // PR-8: Walk mode fetches only the focus tower's lod0
     const near = [];
     const soon = [];
     const switchD = LOD1_DISTANCE * LOD1_DISTANCE;
@@ -380,29 +382,30 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
     gltfLoader = loader;
     const parse = (buffer, path) => new Promise((resolve, reject) => loader.parse(buffer, path, resolve, reject));
 
-    onProgress(0.08, 'Loading the site');
+    onProgress(0.15, 'Loading the site');
     const farBufP = fetchArrayBuffer('models/seven/site_far.glb', { priority: 0 });
-    const midRels = ['podium.glb', 'bridges.glb', ...REAL_TOWERS.map((t) => `towers/${t.id}_lod1.glb`)];
-    const midBuf = {};
-    const midP = Promise.all(midRels.map(async (rel) => {
-      midBuf[rel] = await fetchArrayBuffer(`models/seven/${rel}`, { priority: 1 });
-    }));
-
     const farGltf = await parse(await farBufP, BASE);
-    dress(farGltf.scene, lib);
+    dress(farGltf.scene, farLib);
     farGltf.scene.name = 'site_far';
     farRoot = farGltf.scene;
     root.add(farRoot);
-    onProgress(0.22, 'Far shell ready');
+    farRoot.visible = true;
+    onProgress(1, 'Scene ready');
+    onShadow();
+    resolveFirst();
     await nextFrame();
-    await midP;
 
-    onProgress(0.4, 'Loading podium, bridges and towers');
+    // Stream podium, bridges, and LOD1 towers after first paint so the map is interactive immediately
+    const midRels = ['podium.glb', 'bridges.glb', ...REAL_TOWERS.map((t) => `towers/${t.id}_lod1.glb`)];
+    const midBuf = {};
+    await Promise.all(midRels.map(async (rel) => {
+      midBuf[rel] = await fetchArrayBuffer(`models/seven/${rel}`, { priority: 1 });
+    }));
+
     const mid = {};
     for (let i = 0; i < midRels.length; i++) {
       const rel = midRels[i];
       mid[rel] = await parse(midBuf[rel], BASE + rel.replace(/[^/]+$/, ''));
-      onProgress(0.4 + ((i + 1) / midRels.length) * 0.5, 'Loading podium, bridges and towers');
       await nextFrame();
     }
 
@@ -425,19 +428,18 @@ export function loadRealCompound(scene, M, { onProgress = () => {}, onShadow = (
       dress(midScene, lib);
       midScene.position.set(-t.x, -LOD_Y, -t.z);
       midScene.name = `${t.id}_lod1`;
-      lod.addLevel(midScene, LOD1_DISTANCE);
+      lod.addLevel(midScene, lod0Allowed ? LOD1_DISTANCE : 0);
       detail.add(lod);
       lods[t.id] = lod;
     }
     root.add(detail);
     detail.visible = true;
     farRoot.visible = false;
-    onProgress(1, 'Scene ready');
+    if (lastCamera) api.update(lastCamera);
     onShadow();
   })().then(() => {
-    resolveFirst();
     const initial = new URLSearchParams(location.search).get('view') || 'aerial';
-    if (CLOSE_VIEWS.has(initial)) {
+    if (lod0Allowed && CLOSE_VIEWS.has(initial)) {
       ensureLod0(REAL_TOWERS.map((t) => t.id), 2).then(() => resolveComplete());
     } else {
       resolveComplete();

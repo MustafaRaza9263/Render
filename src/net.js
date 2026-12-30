@@ -104,11 +104,17 @@ export function preloadVegetation() {
   return fetchJson('models/seven/vegetation_instances.json', { priority: 0 });
 }
 
-/** Fast links may prefetch lod0. saveData and 2g/3g/slow-2g skip it. */
+/** Fast links may prefetch lod0. saveData, 2g/3g/slow-2g, and mobile Safari/Firefox without Network Information API skip it. */
 export function fastConnection() {
   const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-  if (!c) return true;
-  if (c.saveData) return false;
-  const t = c.effectiveType || '';
-  return t !== 'slow-2g' && t !== '2g' && t !== '3g';
+  if (c) {
+    if (c.saveData) return false;
+    const t = c.effectiveType || '';
+    return t !== 'slow-2g' && t !== '2g' && t !== '3g';
+  }
+  const ua = navigator.userAgent || '';
+  const ipadOS = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  const coarse = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const mobile = /Android|iPhone|iPod|iPad|Mobile/i.test(ua) || ipadOS || coarse;
+  return !mobile;
 }
