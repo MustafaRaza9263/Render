@@ -107,6 +107,9 @@ export default defineConfig({
     target: 'es2020',
     rolldownOptions: {
       output: {
+        // "-r2" forces fresh URLs for every bundle once, so browsers that cached a mid-deploy 404 recover.
+        entryFileNames: 'assets/[name]-[hash]-r2.js',
+        chunkFileNames: 'assets/[name]-[hash]-r2.js',
         codeSplitting: {
           groups: [
             { name: 'mapbox', test: /node_modules[\\/]mapbox-gl/, priority: 20 },
