@@ -545,3 +545,13 @@ body.walking #map{visibility:hidden;pointer-events:none}
   color: #16130d;
   font-weight: 600;
 }
+
+/* Walk mode is desktop-only (see WALK_ENABLED in main.js) */
+body.no-walk #btn-walk,
+body.no-walk .sheet-label.walk,
+body.no-walk .st-fin-btn[data-fin="walk"]{display:none !important}
+@media (max-width: 768px) and (max-height: 520px) and (min-width: 640px),
+       ((pointer: coarse) and (max-height: 520px) and (min-width: 640px)),
+       ((max-height: 480px) and (max-width: 960px) and (min-width: 640px)) {
+  body.no-walk #ui #btn-tour{grid-column:1 / -1}
+}

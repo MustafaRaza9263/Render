@@ -35,6 +35,16 @@ function detectQuality() {
 const Q = detectQuality();
 document.body.dataset.tier = Q;
 
+// Walk mode is desktop-only: phones, tablets, touch-only devices and small screens never see it or load its code.
+const WALK_ENABLED = (() => {
+  const ua = navigator.userAgent || '';
+  const ipadOS = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  const touchOnly = window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+  const small = window.matchMedia('(max-width: 768px)').matches;
+  return !(/Android|iPhone|iPod|iPad|Mobile/i.test(ua) || ipadOS || touchOnly || small);
+})();
+document.body.classList.toggle('no-walk', !WALK_ENABLED);
+
 const $ = (s) => document.querySelector(s);
 const setLoad = (p, msg) => { $('#bar-fill').style.width = (p * 100) + '%'; $('#load-msg').textContent = msg; };
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -860,7 +870,7 @@ function walkHost() {
 }
 
 async function enterWalk() {
-  if (!booted || (walk && walk.owns)) return;
+  if (!WALK_ENABLED || !booted || (walk && walk.owns)) return;
   if (tour && tour.active) tour.exit(false);
   mapboxHost.setAutoOrbit(false);
   $('#btn-orbit')?.classList.remove('on');
